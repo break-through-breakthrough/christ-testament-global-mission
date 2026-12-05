@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
-import { getSessionUserProfile, requirePermission, writeAuditLog } from '@/lib/auth-server';
-import { hasPermission } from '@/lib/permissions';
+import { getActorUuid, getSessionUserProfile, requirePermission, writeAuditLog } from '@/lib/auth-server';
+import { canRectifyExisting, hasPermission } from '@/lib/permissions';
 
 export async function GET(request: Request) {
   if (!isServerSupabaseConfigured()) {
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
       status: body.status || 'Present',
       category: body.category || 'Member',
       remarks: body.remarks || null,
-      recorded_by: auth.profile.id,
+      recorded_by: getActorUuid(auth.profile),
     })
     .select('*')
     .single();
@@ -106,6 +106,12 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const auth = await requirePermission('attendance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (!canRectifyExisting(auth.profile)) {
+    return NextResponse.json(
+      { error: 'Only the Manager or a permitted leader can edit existing attendance records.' },
+      { status: 403 }
+    );
+  }
 
   const body = await request.json();
   const id = String(body.id || '');
@@ -160,6 +166,12 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   const auth = await requirePermission('attendance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (!canRectifyExisting(auth.profile)) {
+    return NextResponse.json(
+      { error: 'Only the Manager or a permitted leader can delete existing attendance records.' },
+      { status: 403 }
+    );
+  }
 
   const { searchParams } = new URL(request.url);
   const id = searchParams.get('id');

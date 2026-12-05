@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2, Upload } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
-import { ROLE_LABELS, hasPermission } from '@/lib/permissions';
+import { ROLE_LABELS, hasPermission, canRectifyExisting } from '@/lib/permissions';
 import type { AuditLogItem, RoleName, UserProfile } from '@/lib/types';
 
 export function StudioMinistryModeration({
@@ -27,6 +27,7 @@ export function StudioMinistryModeration({
     user,
     refresh,
   } = usePortal();
+  const canRectify = canRectifyExisting(user);
 
   // Leaders
   const [leaderForm, setLeaderForm] = useState({
@@ -114,7 +115,12 @@ export function StudioMinistryModeration({
     const res = await fetch('/api/admin/upload', { method: 'POST', body: fd });
     const data = await res.json();
     if (res.ok && data.url) onUrl(data.url);
-    else onSaved(data.error || 'Upload failed.');
+    else onSaved(`Error: ${data.error || 'Upload failed.'}`);
+  };
+
+  const reportError = async (res: Response, fallback: string) => {
+    const d = await res.json().catch(() => ({}));
+    onSaved(`Error: ${d.error || fallback}`);
   };
 
   if (section === 'leaders') {
@@ -132,6 +138,8 @@ export function StudioMinistryModeration({
               setLeaderForm({ full_name: '', official_position: '', hierarchy_rank: 10, department: '', photo_url: '', biography: '', responsibilities: '', ministry_experience: '', approved_public_contact: '' });
               await refresh();
               onSaved('Leader added to hierarchy.');
+            } else {
+              await reportError(res, 'Could not add leader.');
             }
           }}
           className="ctgm-surface border rounded p-6 space-y-3"
@@ -162,17 +170,23 @@ export function StudioMinistryModeration({
                 <div className="font-semibold">#{l.hierarchy_rank} · {l.full_name}</div>
                 <div className="ctgm-muted">{l.official_position} · {l.department}</div>
               </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await fetch(`/api/admin/resource?table=leaders&id=${l.id}`, { method: 'DELETE' });
-                  await refresh();
-                  onSaved('Leader removed.');
-                }}
-                className="text-red-600 cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              {canRectify && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await fetch(`/api/admin/resource?table=leaders&id=${l.id}`, { method: 'DELETE' });
+                    if (res.ok) {
+                      await refresh();
+                      onSaved('Leader removed.');
+                    } else {
+                      await reportError(res, 'Could not remove leader.');
+                    }
+                  }}
+                  className="text-red-600 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -186,14 +200,18 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await fetch('/api/admin/resource', {
+            const res = await fetch('/api/admin/resource', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ table: 'departments', payload: deptForm }),
             });
-            setDeptForm({ name: '', leader_name: '', description: '', rehearsal_schedule: '', worship_schedule: '' });
-            await refresh();
-            onSaved('Department saved.');
+            if (res.ok) {
+              setDeptForm({ name: '', leader_name: '', description: '', rehearsal_schedule: '', worship_schedule: '' });
+              await refresh();
+              onSaved('Department saved.');
+            } else {
+              await reportError(res, 'Could not save department.');
+            }
           }}
           className="ctgm-surface border rounded p-5 space-y-2.5"
         >
@@ -209,14 +227,18 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await fetch('/api/admin/resource', {
+            const res = await fetch('/api/admin/resource', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ table: 'praise_worship_members', payload: memberForm }),
             });
-            setMemberForm({ full_name: '', role_instrument: '', voice_section: '' });
-            await refresh();
-            onSaved('Worship team member added.');
+            if (res.ok) {
+              setMemberForm({ full_name: '', role_instrument: '', voice_section: '' });
+              await refresh();
+              onSaved('Worship team member added.');
+            } else {
+              await reportError(res, 'Could not add worship member.');
+            }
           }}
           className="ctgm-surface border rounded p-5 space-y-2.5"
         >
@@ -230,14 +252,18 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await fetch('/api/admin/resource', {
+            const res = await fetch('/api/admin/resource', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ table: 'praise_worship_songs', payload: { ...songForm, scheduled_date: songForm.scheduled_date || null } }),
             });
-            setSongForm({ title: '', musical_key: '', tempo: '', lead_minister: '', scheduled_date: '', notes: '' });
-            await refresh();
-            onSaved('Song added to worship list.');
+            if (res.ok) {
+              setSongForm({ title: '', musical_key: '', tempo: '', lead_minister: '', scheduled_date: '', notes: '' });
+              await refresh();
+              onSaved('Song added to worship list.');
+            } else {
+              await reportError(res, 'Could not add song.');
+            }
           }}
           className="ctgm-surface border rounded p-5 space-y-2.5"
         >
@@ -260,7 +286,7 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await fetch('/api/admin/resource', {
+            const res = await fetch('/api/admin/resource', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -273,9 +299,13 @@ export function StudioMinistryModeration({
                 },
               }),
             });
-            setPrjForm({ name: '', description: '', location: '', objectives: '', project_leader: '', budget_kes: '', start_date: '', expected_completion_date: '', status: 'active' });
-            await refresh();
-            onSaved('Project created.');
+            if (res.ok) {
+              setPrjForm({ name: '', description: '', location: '', objectives: '', project_leader: '', budget_kes: '', start_date: '', expected_completion_date: '', status: 'active' });
+              await refresh();
+              onSaved('Project created.');
+            } else {
+              await reportError(res, 'Could not create project.');
+            }
           }}
           className="ctgm-surface border rounded p-6 space-y-3"
         >
@@ -303,16 +333,23 @@ export function StudioMinistryModeration({
                 <div className="font-semibold">{p.name}</div>
                 <div className="ctgm-muted font-mono-data">{p.location} · Budget KES {Number(p.budget_kes).toLocaleString()}</div>
               </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await fetch(`/api/admin/resource?table=projects&id=${p.id}`, { method: 'DELETE' });
-                  await refresh();
-                }}
-                className="text-red-600 cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              {canRectify && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await fetch(`/api/admin/resource?table=projects&id=${p.id}`, { method: 'DELETE' });
+                    if (res.ok) {
+                      await refresh();
+                      onSaved('Project deleted.');
+                    } else {
+                      await reportError(res, 'Could not delete project.');
+                    }
+                  }}
+                  className="text-red-600 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -326,14 +363,18 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await fetch('/api/admin/resource', {
+            const res = await fetch('/api/admin/resource', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ table: 'sermons', payload: serForm }),
             });
-            setSerForm({ ...serForm, title: '', bible_reference: '', description: '', youtube_url: '', facebook_url: '', sermon_notes: '' });
-            await refresh();
-            onSaved('Sermon published.');
+            if (res.ok) {
+              setSerForm({ ...serForm, title: '', bible_reference: '', description: '', youtube_url: '', facebook_url: '', sermon_notes: '' });
+              await refresh();
+              onSaved('Sermon published.');
+            } else {
+              await reportError(res, 'Could not publish sermon.');
+            }
           }}
           className="ctgm-surface border rounded p-6 space-y-2.5"
         >
@@ -353,14 +394,18 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await fetch('/api/admin/resource', {
+            const res = await fetch('/api/admin/resource', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ table: 'media_gallery', payload: mediaForm }),
             });
-            setMediaForm({ ...mediaForm, title: '', media_url: '', caption: '' });
-            await refresh();
-            onSaved('Media item published.');
+            if (res.ok) {
+              setMediaForm({ ...mediaForm, title: '', media_url: '', caption: '' });
+              await refresh();
+              onSaved('Media item published.');
+            } else {
+              await reportError(res, 'Could not publish media item.');
+            }
           }}
           className="ctgm-surface border rounded p-6 space-y-2.5"
         >
@@ -397,14 +442,18 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await fetch('/api/admin/resource', {
+            const res = await fetch('/api/admin/resource', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ table: 'updates', payload: updForm }),
             });
-            setUpdForm({ ...updForm, title: '', body: '' });
-            await refresh();
-            onSaved('Ministry update saved.');
+            if (res.ok) {
+              setUpdForm({ ...updForm, title: '', body: '' });
+              await refresh();
+              onSaved('Ministry update saved.');
+            } else {
+              await reportError(res, 'Could not save ministry update.');
+            }
           }}
           className="ctgm-surface border rounded p-5 space-y-2.5"
         >
@@ -427,34 +476,38 @@ export function StudioMinistryModeration({
               <div key={pr.id} className="ctgm-surface-alt border rounded p-3 space-y-1.5">
                 <div className="font-semibold">{pr.submitter_name || 'Confidential'} · {pr.category}</div>
                 <p className="ctgm-muted">{pr.request_text}</p>
-                <div className="flex gap-2">
-                  <select
-                    value={pr.status}
-                    onChange={async (e) => {
-                      await fetch('/api/admin/resource', {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ table: 'prayer_requests', id: pr.id, payload: { status: e.target.value } }),
-                      });
-                      await refresh();
-                    }}
-                    className="px-2 py-1 rounded border ctgm-surface"
-                  >
-                    <option value="received">Received</option>
-                    <option value="praying">Praying</option>
-                    <option value="answered">Answered</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await fetch(`/api/admin/resource?table=prayer_requests&id=${pr.id}`, { method: 'DELETE' });
-                      await refresh();
-                    }}
-                    className="text-red-600 cursor-pointer ml-auto"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                {canRectify && (
+                  <div className="flex gap-2">
+                    <select
+                      value={pr.status}
+                      onChange={async (e) => {
+                        const res = await fetch('/api/admin/resource', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ table: 'prayer_requests', id: pr.id, payload: { status: e.target.value } }),
+                        });
+                        if (res.ok) await refresh();
+                        else await reportError(res, 'Could not update prayer status.');
+                      }}
+                      className="px-2 py-1 rounded border ctgm-surface"
+                    >
+                      <option value="received">Received</option>
+                      <option value="praying">Praying</option>
+                      <option value="answered">Answered</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(`/api/admin/resource?table=prayer_requests&id=${pr.id}`, { method: 'DELETE' });
+                        if (res.ok) await refresh();
+                        else await reportError(res, 'Could not delete prayer request.');
+                      }}
+                      className="text-red-600 cursor-pointer ml-auto"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -470,34 +523,44 @@ export function StudioMinistryModeration({
                   <span className="uppercase font-mono-data">{c.status}</span>
                 </div>
                 <p className="ctgm-muted">{c.body}</p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await fetch('/api/admin/resource', {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ table: 'comments', id: c.id, payload: { status: 'approved' } }),
-                      });
-                      await refresh();
-                      onSaved('Comment approved.');
-                    }}
-                    className="px-2 py-1 rounded ctgm-btn-primary cursor-pointer"
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await fetch(`/api/admin/resource?table=comments&id=${c.id}`, { method: 'DELETE' });
-                      await refresh();
-                      onSaved('Comment deleted.');
-                    }}
-                    className="px-2 py-1 rounded border border-red-300 text-red-700 cursor-pointer"
-                  >
-                    Delete
-                  </button>
-                </div>
+                {canRectify && (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch('/api/admin/resource', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ table: 'comments', id: c.id, payload: { status: 'approved' } }),
+                        });
+                        if (res.ok) {
+                          await refresh();
+                          onSaved('Comment approved.');
+                        } else {
+                          await reportError(res, 'Could not approve comment.');
+                        }
+                      }}
+                      className="px-2 py-1 rounded ctgm-btn-primary cursor-pointer"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(`/api/admin/resource?table=comments&id=${c.id}`, { method: 'DELETE' });
+                        if (res.ok) {
+                          await refresh();
+                          onSaved('Comment deleted.');
+                        } else {
+                          await reportError(res, 'Could not delete comment.');
+                        }
+                      }}
+                      className="px-2 py-1 rounded border border-red-300 text-red-700 cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -518,7 +581,12 @@ export function StudioMinistryModeration({
   return (
     <div className="space-y-6 text-xs">
       <div className="ctgm-surface border rounded p-6 space-y-3">
-        <h2 className="font-serif-editorial text-2xl font-semibold">User Management & Role Permissions</h2>
+        <div>
+          <h2 className="font-serif-editorial text-2xl font-semibold">User Management & Role Permissions</h2>
+          <p className="ctgm-muted text-[11px] mt-1">
+            By default, leaders can key in new records without altering existing data. Enable &ldquo;Can Rectify&rdquo; only for leaders permitted to edit or delete existing website records.
+          </p>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>
@@ -526,11 +594,15 @@ export function StudioMinistryModeration({
                 <th className="py-2 pr-3">Name</th>
                 <th className="py-2 pr-3">Email</th>
                 <th className="py-2 pr-3">Role</th>
+                <th className="py-2 pr-3">Can Rectify (Edit/Delete)</th>
                 <th className="py-2 pr-3">Active</th>
               </tr>
             </thead>
             <tbody>
-              {usersList.map((u) => (
+              {usersList.map((u) => {
+                const isManagerRole = u.role === 'super_administrator' || u.role === 'administrator';
+                const hasRectify = isManagerRole || (u.custom_permissions || []).includes('records.rectify');
+                return (
                 <tr key={u.id} className="border-b last:border-0" style={{ borderColor: 'var(--ctgm-border)' }}>
                   <td className="py-2 pr-3 font-semibold">{u.full_name}</td>
                   <td className="py-2 pr-3">{u.email}</td>
@@ -538,13 +610,17 @@ export function StudioMinistryModeration({
                     <select
                       value={u.role}
                       onChange={async (e) => {
+                        const newRole = e.target.value as RoleName;
                         const res = await fetch('/api/admin/users', {
                           method: 'PATCH',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ userId: u.id, role: e.target.value as RoleName }),
+                          body: JSON.stringify({ userId: u.id, role: newRole }),
                         });
                         if (res.ok) {
+                          setUsersList((prev) => prev.map((row) => (row.id === u.id ? { ...row, role: newRole } : row)));
                           onSaved('User role updated & audited.');
+                        } else {
+                          await reportError(res, 'Could not update role.');
                         }
                       }}
                       className="px-2 py-1 rounded border ctgm-surface"
@@ -555,21 +631,55 @@ export function StudioMinistryModeration({
                     </select>
                   </td>
                   <td className="py-2 pr-3">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={isManagerRole}
+                        checked={hasRectify}
+                        onChange={async (e) => {
+                          const current = u.custom_permissions || [];
+                          const next = e.target.checked
+                            ? Array.from(new Set([...current, 'records.rectify']))
+                            : current.filter((p) => p !== 'records.rectify');
+                          const res = await fetch('/api/admin/users', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ userId: u.id, custom_permissions: next }),
+                          });
+                          if (res.ok) {
+                            setUsersList((prev) => prev.map((row) => (row.id === u.id ? { ...row, custom_permissions: next } : row)));
+                            onSaved(`Rectify permission ${e.target.checked ? 'granted' : 'revoked'} for ${u.full_name}.`);
+                          } else {
+                            await reportError(res, 'Could not update rectify permission.');
+                          }
+                        }}
+                      />
+                      <span className="text-[11px]">{isManagerRole ? 'Full Manager' : hasRectify ? 'Permitted' : 'Add-Only'}</span>
+                    </label>
+                  </td>
+                  <td className="py-2 pr-3">
                     <input
                       type="checkbox"
                       checked={u.is_active}
                       onChange={async (e) => {
-                        await fetch('/api/admin/users', {
+                        const checked = e.target.checked;
+                        const res = await fetch('/api/admin/users', {
                           method: 'PATCH',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ userId: u.id, is_active: e.target.checked }),
+                          body: JSON.stringify({ userId: u.id, is_active: checked }),
                         });
-                        onSaved('User status updated.');
+                        if (res.ok) {
+                          setUsersList((prev) => prev.map((row) => (row.id === u.id ? { ...row, is_active: checked } : row)));
+                          onSaved('User status updated.');
+                        } else {
+                          await reportError(res, 'Could not update status.');
+                        }
                       }}
                     />
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

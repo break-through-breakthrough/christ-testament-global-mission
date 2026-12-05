@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Upload, Trash2, RotateCcw } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { MinistryLogo } from '@/components/MinistryLogo';
@@ -18,6 +18,11 @@ export function StudioOrgAndSecurity({
   const { organization, user, refresh, applyThemePreview } = usePortal();
   const [orgForm, setOrgForm] = useState<OrganizationSettings>(organization);
   const [themeForm, setThemeForm] = useState<ThemeConfig>(organization.theme_config);
+
+  useEffect(() => {
+    setOrgForm(organization);
+    setThemeForm(organization.theme_config);
+  }, [organization]);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newCode, setNewCode] = useState('');
   const [currentPin, setCurrentPin] = useState('');
@@ -36,7 +41,7 @@ export function StudioOrgAndSecurity({
       setOrgForm((prev) => ({ ...prev, logo_url: data.url }));
       onSaved('Logo uploaded to storage. Click Save Organization Settings to publish.');
     } else {
-      onSaved(data.error || 'Logo upload failed.');
+      onSaved(`Error: ${data.error || 'Logo upload failed.'}`);
     }
   };
 
@@ -73,7 +78,7 @@ export function StudioOrgAndSecurity({
       await refresh();
       onSaved('Organization identity, logo, contact, and social links saved.');
     } else {
-      onSaved(data.error || 'Save failed.');
+      onSaved(`Error: ${data.error || 'Save failed.'}`);
     }
   };
 
@@ -92,7 +97,7 @@ export function StudioOrgAndSecurity({
       await refresh();
       onSaved('Website theme updated globally across all pages.');
     } else {
-      onSaved(data.error || 'Theme update failed.');
+      onSaved(`Error: ${data.error || 'Theme update failed.'}`);
     }
   };
 

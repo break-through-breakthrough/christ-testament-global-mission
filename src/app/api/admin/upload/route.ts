@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase } from '@/lib/supabase/server';
+import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
 import { getSessionUserProfile, writeAuditLog } from '@/lib/auth-server';
 import { isLeadershipRole } from '@/lib/permissions';
 
@@ -8,6 +8,13 @@ const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'im
 const MAX_BYTES = 6 * 1024 * 1024;
 
 export async function POST(request: Request) {
+  if (!isServerSupabaseConfigured()) {
+    return NextResponse.json(
+      { error: 'Supabase Storage is not configured yet. Add Supabase keys in Environment Variables.' },
+      { status: 503 }
+    );
+  }
+
   const profile = await getSessionUserProfile();
   if (!profile) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
@@ -21,7 +28,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid upload bucket.' }, { status: 400 });
   }
 
-  // Only leadership can upload to ministry buckets; members can upload their own avatar
   if (bucket !== 'avatars' && !isLeadershipRole(profile.role)) {
     return NextResponse.json({ error: 'Leadership permission required for uploads.' }, { status: 403 });
   }
@@ -47,6 +53,10 @@ export async function POST(request: Request) {
   const buffer = Buffer.from(await file.arrayBuffer());
 
   const admin = createAdminSupabase();
+
+  // Ensure bucket exists if SQL storage setup was skipped
+  await admin.storage.createBucket(bucket, { public: bucket !== 'receipts' }).catch(() => {});
+
   const { error } = await admin.storage.from(bucket).upload(filePath, buffer, {
     contentType: file.type,
     upsert: false,

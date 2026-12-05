@@ -139,6 +139,11 @@ export async function getSessionUserProfile(): Promise<UserProfile | null> {
   return getQuickPinManagerProfile();
 }
 
+export function getActorUuid(profile: UserProfile | null | undefined): string | null {
+  if (!profile?.id || profile.id === 'manager-quick-pin') return null;
+  return profile.id;
+}
+
 export async function requirePermission(permission: string): Promise<
   | { ok: true; profile: UserProfile }
   | { ok: false; status: number; error: string }

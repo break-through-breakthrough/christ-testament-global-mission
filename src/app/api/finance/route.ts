@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase } from '@/lib/supabase/server';
-import { requirePermission, writeAuditLog } from '@/lib/auth-server';
+import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
+import { canRectifyExisting } from '@/lib/permissions';
 
 export async function GET() {
+  if (!isServerSupabaseConfigured()) {
+    return NextResponse.json({ error: 'Supabase is not configured yet.' }, { status: 503 });
+  }
   const auth = await requirePermission('finance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
@@ -46,7 +50,7 @@ export async function POST(request: Request) {
         treasurer_responsible: body.treasurer_responsible || auth.profile.full_name,
         verified: Boolean(body.verified),
         remarks: body.remarks || null,
-        created_by: auth.profile.id,
+        created_by: getActorUuid(auth.profile),
       })
       .select('*')
       .single();
@@ -81,7 +85,7 @@ export async function POST(request: Request) {
         project_id: body.project_id || null,
         receipt_url: body.receipt_url || null,
         remarks: body.remarks || null,
-        created_by: auth.profile.id,
+        created_by: getActorUuid(auth.profile),
       })
       .select('*')
       .single();
@@ -105,6 +109,12 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const auth = await requirePermission('finance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (!canRectifyExisting(auth.profile)) {
+    return NextResponse.json(
+      { error: 'Only the Manager or a permitted leader can delete financial entries.' },
+      { status: 403 }
+    );
+  }
 
   const { searchParams } = new URL(request.url);
   const kind = searchParams.get('kind');

@@ -7,6 +7,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
+import { getNairobiToday } from '@/lib/daily-cycle';
 
 export default function HomePage() {
   const {
@@ -22,7 +23,11 @@ export default function HomePage() {
     impactSummary,
   } = usePortal();
 
-  const dailyScripture = scriptures[0] || null;
+  const today = getNairobiToday();
+  const dailyScripture =
+    scriptures.find((s) => s.scripture_date === today) || scriptures[0] || null;
+  const todaysSermons = sermons.filter((s) => s.sermon_date <= today);
+  const orderedSermons = todaysSermons.length > 0 ? todaysSermons : sermons;
   const upcomingEvents = events.filter((e) => e.status === 'upcoming').slice(0, 3);
   const topLeaders = leaders.slice(0, 3);
   const featuredProjects = projects.slice(0, 2);
@@ -39,8 +44,8 @@ export default function HomePage() {
           className="text-white border-b border-white/10 landscape-compact"
           style={{ backgroundColor: 'var(--ctgm-nav)' }}
         >
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-            <div className="lg:col-span-8 space-y-6">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-16 sm:py-24">
+            <div className="max-w-4xl space-y-6">
               <div className="text-xs uppercase tracking-[0.2em] text-[#C6A464] font-semibold">
                 {organization.name}
               </div>
@@ -70,33 +75,6 @@ export default function HomePage() {
                 >
                   Support Missions
                 </Link>
-              </div>
-            </div>
-
-            {/* Kingdom Impact Summary (Approved Aggregates) */}
-            <div className="lg:col-span-4 border border-white/15 rounded p-6 bg-white/5 space-y-4">
-              <div className="text-xs uppercase tracking-widest text-[#C6A464] font-semibold">
-                Verified Ministry Impact
-              </div>
-              <div className="grid grid-cols-3 lg:grid-cols-1 gap-4">
-                <div className="border-b border-white/10 pb-3">
-                  <div className="text-2xl font-serif-editorial font-semibold text-white">
-                    {impactSummary.soulsSaved.toLocaleString()}
-                  </div>
-                  <div className="text-xs text-slate-300">Souls Saved</div>
-                </div>
-                <div className="border-b border-white/10 pb-3">
-                  <div className="text-2xl font-serif-editorial font-semibold text-white">
-                    {impactSummary.baptisms.toLocaleString()}
-                  </div>
-                  <div className="text-xs text-slate-300">Water Baptisms</div>
-                </div>
-                <div>
-                  <div className="text-2xl font-serif-editorial font-semibold text-white">
-                    {impactSummary.totalAttendance.toLocaleString()}
-                  </div>
-                  <div className="text-xs text-slate-300">Recorded Attendance</div>
-                </div>
               </div>
             </div>
           </div>
@@ -245,9 +223,9 @@ export default function HomePage() {
                 <h2 className="font-serif-editorial text-2xl font-semibold">Featured Sermons</h2>
                 <Link href="/media" className="text-xs font-semibold hover:underline">Sermon Library</Link>
               </div>
-              {sermons.length > 0 ? (
+              {orderedSermons.length > 0 ? (
                 <div className="space-y-3">
-                  {sermons.slice(0, 3).map((s) => (
+                  {orderedSermons.slice(0, 3).map((s) => (
                     <div key={s.id} className="ctgm-surface border rounded p-4 space-y-1">
                       <div className="text-[11px] font-mono-data ctgm-muted">
                         {s.sermon_date} · {s.bible_reference || s.category}
@@ -381,7 +359,41 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* 7. Giving & Prayer Request Invitations */}
+        {/* 7. Verified Ministry Impact (Placed below core content) */}
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-14">
+          <div className="ctgm-surface border rounded p-6 sm:p-8 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
+                Verified Ministry Impact
+              </div>
+              <Link href="/impact" className="text-xs font-semibold hover:underline">
+                View Full Report
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="ctgm-surface-alt border rounded p-4">
+                <div className="text-3xl font-serif-editorial font-semibold">
+                  {impactSummary.soulsSaved.toLocaleString()}
+                </div>
+                <div className="text-xs ctgm-muted mt-1">Souls Saved</div>
+              </div>
+              <div className="ctgm-surface-alt border rounded p-4">
+                <div className="text-3xl font-serif-editorial font-semibold">
+                  {impactSummary.baptisms.toLocaleString()}
+                </div>
+                <div className="text-xs ctgm-muted mt-1">Water Baptisms</div>
+              </div>
+              <div className="ctgm-surface-alt border rounded p-4">
+                <div className="text-3xl font-serif-editorial font-semibold">
+                  {impactSummary.totalAttendance.toLocaleString()}
+                </div>
+                <div className="text-xs ctgm-muted mt-1">Recorded Attendance</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 8. Giving & Prayer Request Invitations */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="ctgm-surface border rounded p-7 space-y-3">

@@ -11,6 +11,7 @@ import { StudioOrgAndSecurity } from '@/components/studio/StudioOrgAndTheme';
 import { StudioEventsAttendanceScriptures } from '@/components/studio/StudioEventsAndAttendance';
 import { StudioFinanceMpesaImpact } from '@/components/studio/StudioFinanceAndMpesa';
 import { StudioMinistryModeration } from '@/components/studio/StudioMinistryAndModeration';
+import { StudioExcelImport } from '@/components/studio/StudioExcelImport';
 
 type StudioTab =
   | 'org'
@@ -28,7 +29,8 @@ type StudioTab =
   | 'theme'
   | 'users'
   | 'security'
-  | 'reports';
+  | 'reports'
+  | 'import';
 
 const STUDIO_NAV: Array<{ id: StudioTab; label: string }> = [
   { id: 'org', label: '1. Organization, Logo & Contact' },
@@ -47,6 +49,7 @@ const STUDIO_NAV: Array<{ id: StudioTab; label: string }> = [
   { id: 'users', label: '14. Users & Audit Logs' },
   { id: 'security', label: '15. Authorization Code & Quick PIN' },
   { id: 'reports', label: '16. Reports & Analytics' },
+  { id: 'import', label: '17. Excel Sheet Import' },
 ];
 
 export default function StudioPage() {
@@ -183,7 +186,15 @@ export default function StudioPage() {
             </div>
 
             {statusMsg && (
-              <div className="p-3 rounded border ctgm-surface-alt text-xs font-medium">{statusMsg}</div>
+              <div
+                className={`p-3 rounded border text-xs font-medium ${
+                  statusMsg.startsWith('Error:') || statusMsg.toLowerCase().includes('failed') || statusMsg.toLowerCase().includes('not configured')
+                    ? 'border-red-300 bg-red-50 text-red-800'
+                    : 'ctgm-surface-alt'
+                }`}
+              >
+                {statusMsg}
+              </div>
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -220,6 +231,7 @@ export default function StudioPage() {
                   tab === 'users') && (
                   <StudioMinistryModeration section={tab} onSaved={notify} />
                 )}
+                {tab === 'import' && <StudioExcelImport onSaved={notify} />}
               </section>
             </div>
           </div>

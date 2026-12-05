@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
-import { requirePermission, writeAuditLog } from '@/lib/auth-server';
+import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
 
 // Poll status of a Daraja STK Push transaction
 export async function GET(request: Request) {
@@ -86,13 +86,15 @@ export async function PATCH(request: Request) {
   const { data: tx } = await admin.from('mpesa_transactions').select('*').eq('id', txId).maybeSingle();
   if (!tx) return NextResponse.json({ error: 'Transaction not found.' }, { status: 404 });
 
+  const actorUuid = getActorUuid(auth.profile);
+
   if (decision === 'confirm') {
     await admin
       .from('mpesa_transactions')
       .update({
         status: 'confirmed',
         treasurer_verified: true,
-        verified_by: auth.profile.id,
+        verified_by: actorUuid,
         updated_at: new Date().toISOString(),
       })
       .eq('id', txId);
@@ -112,7 +114,7 @@ export async function PATCH(request: Request) {
       treasurer_responsible: auth.profile.full_name,
       verified: true,
       remarks: 'Verified by Mission Treasurer',
-      created_by: auth.profile.id,
+      created_by: actorUuid,
     });
   } else {
     await admin
@@ -120,7 +122,7 @@ export async function PATCH(request: Request) {
       .update({
         status: 'failed',
         treasurer_verified: false,
-        verified_by: auth.profile.id,
+        verified_by: actorUuid,
         updated_at: new Date().toISOString(),
       })
       .eq('id', txId);

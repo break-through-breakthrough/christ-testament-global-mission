@@ -451,84 +451,130 @@ alter table public.comments enable row level security;
 alter table public.user_notes enable row level security;
 alter table public.contact_messages enable row level security;
 
--- Policies
+-- Policies (Idempotent: safe to re-run)
+drop policy if exists "Users view own profile or admins view all" on public.user_profiles;
 create policy "Users view own profile or admins view all" on public.user_profiles
   for select using (auth.uid() = id or public.is_admin());
+drop policy if exists "Users update own profile" on public.user_profiles;
 create policy "Users update own profile" on public.user_profiles
   for update using (auth.uid() = id) with check (auth.uid() = id);
+drop policy if exists "Admins manage profiles" on public.user_profiles;
 create policy "Admins manage profiles" on public.user_profiles
   for all using (public.is_admin());
 
+drop policy if exists "Anyone reads role permissions" on public.role_permissions;
 create policy "Anyone reads role permissions" on public.role_permissions for select using (true);
 
 -- Security settings & audit logs: ONLY Admins (never anon/viewers)
+drop policy if exists "Admins manage security settings" on public.security_settings;
 create policy "Admins manage security settings" on public.security_settings for all using (public.is_admin());
+drop policy if exists "Admins read audit logs" on public.audit_logs;
 create policy "Admins read audit logs" on public.audit_logs for select using (public.is_admin());
+drop policy if exists "Leadership inserts audit logs" on public.audit_logs;
 create policy "Leadership inserts audit logs" on public.audit_logs for insert with check (public.is_leadership());
 
 -- Public read + Leadership write tables
+drop policy if exists "Public read org settings" on public.organization_settings;
 create policy "Public read org settings" on public.organization_settings for select using (true);
+drop policy if exists "Leadership write org settings" on public.organization_settings;
 create policy "Leadership write org settings" on public.organization_settings for all using (public.is_admin());
 
+drop policy if exists "Public read scriptures" on public.scriptures;
 create policy "Public read scriptures" on public.scriptures for select using (true);
+drop policy if exists "Leadership write scriptures" on public.scriptures;
 create policy "Leadership write scriptures" on public.scriptures for all using (public.is_leadership());
 
+drop policy if exists "Public read leaders" on public.leaders;
 create policy "Public read leaders" on public.leaders for select using (is_active = true or public.is_leadership());
+drop policy if exists "Leadership write leaders" on public.leaders;
 create policy "Leadership write leaders" on public.leaders for all using (public.is_leadership());
 
+drop policy if exists "Public read departments" on public.departments;
 create policy "Public read departments" on public.departments for select using (true);
+drop policy if exists "Leadership write departments" on public.departments;
 create policy "Leadership write departments" on public.departments for all using (public.is_leadership());
 
+drop policy if exists "Public read worship members" on public.praise_worship_members;
 create policy "Public read worship members" on public.praise_worship_members for select using (true);
+drop policy if exists "Leadership write worship members" on public.praise_worship_members;
 create policy "Leadership write worship members" on public.praise_worship_members for all using (public.is_leadership());
 
+drop policy if exists "Public read worship songs" on public.praise_worship_songs;
 create policy "Public read worship songs" on public.praise_worship_songs for select using (true);
+drop policy if exists "Leadership write worship songs" on public.praise_worship_songs;
 create policy "Leadership write worship songs" on public.praise_worship_songs for all using (public.is_leadership());
 
+drop policy if exists "Public read events" on public.events;
 create policy "Public read events" on public.events for select using (true);
+drop policy if exists "Leadership write events" on public.events;
 create policy "Leadership write events" on public.events for all using (public.is_leadership());
 
 -- Attendance: STRICTLY leadership only on base table (contains phone_number)
+drop policy if exists "Leadership manages attendance" on public.attendance_records;
 create policy "Leadership manages attendance" on public.attendance_records for all using (public.is_leadership());
 
+drop policy if exists "Public read projects" on public.projects;
 create policy "Public read projects" on public.projects for select using (true);
+drop policy if exists "Leadership write projects" on public.projects;
 create policy "Leadership write projects" on public.projects for all using (public.is_leadership());
 
 -- Financial tables: STRICTLY Finance Officers / Admins only
+drop policy if exists "Finance officers manage collections" on public.financial_collections;
 create policy "Finance officers manage collections" on public.financial_collections for all using (public.is_finance_officer());
+drop policy if exists "Finance officers manage expenditures" on public.financial_expenditures;
 create policy "Finance officers manage expenditures" on public.financial_expenditures for all using (public.is_finance_officer());
+drop policy if exists "Finance officers view mpesa tx" on public.mpesa_transactions;
 create policy "Finance officers view mpesa tx" on public.mpesa_transactions for select using (public.is_finance_officer());
 
+drop policy if exists "Public aggregate or leadership impact" on public.ministry_impact;
 create policy "Public aggregate or leadership impact" on public.ministry_impact
   for select using (approved_for_aggregate = true or public.is_leadership());
+drop policy if exists "Leadership write impact" on public.ministry_impact;
 create policy "Leadership write impact" on public.ministry_impact for all using (public.is_leadership());
 
+drop policy if exists "Public read sermons" on public.sermons;
 create policy "Public read sermons" on public.sermons for select using (true);
+drop policy if exists "Leadership write sermons" on public.sermons;
 create policy "Leadership write sermons" on public.sermons for all using (public.is_leadership());
 
+drop policy if exists "Public read media" on public.media_gallery;
 create policy "Public read media" on public.media_gallery for select using (true);
+drop policy if exists "Leadership write media" on public.media_gallery;
 create policy "Leadership write media" on public.media_gallery for all using (public.is_leadership());
 
+drop policy if exists "Public read published updates" on public.updates;
 create policy "Public read published updates" on public.updates
   for select using ((status = 'published' and publish_at <= now()) or public.is_leadership());
+drop policy if exists "Leadership write updates" on public.updates;
 create policy "Leadership write updates" on public.updates for all using (public.is_leadership());
 
+drop policy if exists "Public insert prayer requests" on public.prayer_requests;
 create policy "Public insert prayer requests" on public.prayer_requests for insert with check (true);
+drop policy if exists "Approved public or leadership read prayers" on public.prayer_requests;
 create policy "Approved public or leadership read prayers" on public.prayer_requests
   for select using (is_public_approved = true or public.is_leadership());
+drop policy if exists "Leadership moderate prayers" on public.prayer_requests;
 create policy "Leadership moderate prayers" on public.prayer_requests for update using (public.is_leadership());
+drop policy if exists "Leadership delete prayers" on public.prayer_requests;
 create policy "Leadership delete prayers" on public.prayer_requests for delete using (public.is_leadership());
 
+drop policy if exists "Public read approved comments" on public.comments;
 create policy "Public read approved comments" on public.comments
   for select using (status = 'approved' or public.is_leadership());
+drop policy if exists "Public submit comments" on public.comments;
 create policy "Public submit comments" on public.comments for insert with check (status = 'pending');
+drop policy if exists "Leadership moderate comments" on public.comments;
 create policy "Leadership moderate comments" on public.comments for update using (public.is_leadership());
+drop policy if exists "Leadership delete comments" on public.comments;
 create policy "Leadership delete comments" on public.comments for delete using (public.is_leadership());
 
+drop policy if exists "Users manage own private notes" on public.user_notes;
 create policy "Users manage own private notes" on public.user_notes
   for all using (auth.uid() = user_id or is_shared = true);
 
+drop policy if exists "Public send contact message" on public.contact_messages;
 create policy "Public send contact message" on public.contact_messages for insert with check (true);
+drop policy if exists "Leadership read contact messages" on public.contact_messages;
 create policy "Leadership read contact messages" on public.contact_messages for select using (public.is_leadership());
 
 -- ==============================================================================
@@ -542,9 +588,11 @@ insert into storage.buckets (id, name, public) values
   ('receipts', 'receipts', false)
 on conflict (id) do nothing;
 
+drop policy if exists "Public read public buckets" on storage.objects;
 create policy "Public read public buckets" on storage.objects
   for select using (bucket_id in ('logos', 'event-posters', 'media-gallery', 'avatars'));
 
+drop policy if exists "Leadership upload public buckets" on storage.objects;
 create policy "Leadership upload public buckets" on storage.objects
   for insert with check (
     bucket_id in ('logos', 'event-posters', 'media-gallery', 'avatars', 'receipts')

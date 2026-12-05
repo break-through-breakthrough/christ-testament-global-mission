@@ -1,24 +1,26 @@
 import { NextResponse } from 'next/server';
 import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
 import { getSessionUserProfile } from '@/lib/auth-server';
+import { buildRecentFallbackFeed, getDailyPlanForDate, getNairobiToday } from '@/lib/daily-cycle';
 import {
   BROCHURE_FALLBACK_LEADERS,
-  BROCHURE_FALLBACK_SCRIPTURES,
   BROCHURE_FALLBACK_WORSHIP_MEMBERS,
   DEFAULT_ORGANIZATION_PLACEHOLDER,
 } from '@/lib/defaults';
 import { isLeadershipRole } from '@/lib/permissions';
-import type { OrganizationSettings } from '@/lib/types';
+import type { OrganizationSettings, ScriptureItem, SermonItem } from '@/lib/types';
 
 export async function GET() {
   const profile = await getSessionUserProfile();
+  const todayNairobi = getNairobiToday();
 
   if (!isServerSupabaseConfigured()) {
+    const fallbackFeed = buildRecentFallbackFeed(todayNairobi, 14);
     return NextResponse.json({
       supabaseConfigured: false,
       user: profile,
       organization: DEFAULT_ORGANIZATION_PLACEHOLDER,
-      scriptures: BROCHURE_FALLBACK_SCRIPTURES,
+      scriptures: fallbackFeed.scriptures,
       events: [],
       leaders: BROCHURE_FALLBACK_LEADERS,
       departments: [
@@ -34,7 +36,7 @@ export async function GET() {
       worshipMembers: BROCHURE_FALLBACK_WORSHIP_MEMBERS,
       worshipSongs: [],
       projects: [],
-      sermons: [],
+      sermons: fallbackFeed.sermons,
       media: [],
       updates: [],
       prayerRequests: [],
@@ -47,6 +49,16 @@ export async function GET() {
   try {
     const isLeader = isLeadershipRole(profile?.role);
     const admin = createAdminSupabase();
+
+    let scripturesQuery = admin.from('scriptures').select('*').order('scripture_date', { ascending: false });
+    let sermonsQuery = admin.from('sermons').select('*').order('sermon_date', { ascending: false });
+    if (!isLeader) {
+      scripturesQuery = scripturesQuery.lte('scripture_date', todayNairobi).limit(120);
+      sermonsQuery = sermonsQuery.lte('sermon_date', todayNairobi).limit(120);
+    } else {
+      scripturesQuery = scripturesQuery.limit(1200);
+      sermonsQuery = sermonsQuery.limit(1200);
+    }
 
     const [
       orgRes,
@@ -68,14 +80,14 @@ export async function GET() {
       expendituresRes,
     ] = await Promise.all([
       admin.from('organization_settings').select('*').eq('id', 1).maybeSingle(),
-      admin.from('scriptures').select('*').order('scripture_date', { ascending: false }),
+      scripturesQuery,
       admin.from('events').select('*').order('event_date', { ascending: false }),
       admin.from('leaders').select('*').order('hierarchy_rank', { ascending: true }),
       admin.from('departments').select('*').order('name', { ascending: true }),
       admin.from('praise_worship_members').select('*').order('full_name', { ascending: true }),
       admin.from('praise_worship_songs').select('*').order('scheduled_date', { ascending: false }),
       admin.from('projects').select('*').order('created_at', { ascending: false }),
-      admin.from('sermons').select('*').order('sermon_date', { ascending: false }),
+      sermonsQuery,
       admin.from('media_gallery').select('*').order('media_date', { ascending: false }),
       admin.from('updates').select('*').order('publish_at', { ascending: false }),
       admin.from('prayer_requests').select('*').order('created_at', { ascending: false }),
@@ -131,18 +143,28 @@ export async function GET() {
 
     const visibleLeaders = (leadersRes.data || []).filter((l) => isLeader || l.is_active);
 
+    // Ensure today's East Africa morning scripture & sermon are always surfaced every morning
+    const todayPlan = getDailyPlanForDate(todayNairobi);
+    const dbScriptures = (scripturesRes.data || []) as ScriptureItem[];
+    const hasTodayScripture = dbScriptures.some((s) => s.scripture_date === todayNairobi);
+    const resolvedScriptures = hasTodayScripture ? dbScriptures : [todayPlan.scripture, ...dbScriptures];
+
+    const dbSermons = (sermonsRes.data || []) as SermonItem[];
+    const hasTodaySermon = dbSermons.some((s) => s.sermon_date === todayNairobi);
+    const resolvedSermons = hasTodaySermon ? dbSermons : [todayPlan.sermon, ...dbSermons];
+
     return NextResponse.json({
       supabaseConfigured: true,
       user: profile,
       organization: sanitizedOrg,
-      scriptures: scripturesRes.data?.length ? scripturesRes.data : BROCHURE_FALLBACK_SCRIPTURES,
+      scriptures: resolvedScriptures,
       events: eventsRes.data || [],
       leaders: visibleLeaders.length ? visibleLeaders : BROCHURE_FALLBACK_LEADERS,
       departments: deptRes.data || [],
       worshipMembers: wMembersRes.data?.length ? wMembersRes.data : BROCHURE_FALLBACK_WORSHIP_MEMBERS,
       worshipSongs: wSongsRes.data || [],
       projects,
-      sermons: sermonsRes.data || [],
+      sermons: resolvedSermons,
       media: mediaRes.data || [],
       updates: visibleUpdates,
       prayerRequests: visiblePrayers,

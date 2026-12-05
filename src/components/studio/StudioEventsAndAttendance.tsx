@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Upload, Trash2, Download, Printer } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
-import { hasPermission } from '@/lib/permissions';
+import { hasPermission, canRectifyExisting } from '@/lib/permissions';
 import { exportAttendanceExcel, exportAttendancePdf } from '@/lib/reports';
 import type { AttendanceRecord, EventItem } from '@/lib/types';
 
@@ -15,6 +15,9 @@ export function StudioEventsAttendanceScriptures({
   onSaved: (msg: string) => void;
 }) {
   const { scriptures, events, organization, user, refresh } = usePortal();
+  const canRectify = canRectifyExisting(user);
+  const [seedStartDate, setSeedStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [seeding, setSeeding] = useState(false);
 
   // Scriptures state
   const [scForm, setScForm] = useState({
@@ -79,8 +82,74 @@ export function StudioEventsAttendanceScriptures({
   }, [section, attFilters.date, attFilters.month, attFilters.year, attFilters.church, attFilters.eventId, attFilters.q]);
 
   if (section === 'scriptures') {
+    const runThreeYearAction = async (action: 'seed_3year' | 'repost_today') => {
+      setSeeding(true);
+      try {
+        const res = await fetch('/api/admin/seed-3year', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, startDate: seedStartDate, days: 1095 }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          onSaved(`Error: ${data.error || 'Could not process 3-year daily schedule.'}`);
+        } else if (action === 'repost_today') {
+          await refresh();
+          onSaved(`Reposted Morning Word (${data.date}): ${data.scripture} · Sermon: ${data.sermon}.`);
+        } else {
+          await refresh();
+          onSaved(
+            `3-Year Schedule ready: ${data.scripturesInserted} daily scriptures and ${data.sermonsInserted} morning sermons scheduled from ${data.startDate}.`
+          );
+        }
+      } finally {
+        setSeeding(false);
+      }
+    };
+
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="space-y-6">
+        <div className="ctgm-surface border rounded p-6 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-serif-editorial text-2xl font-semibold">
+                3-Year Daily Scriptures, Morning Sermons &amp; 6:00 AM Auto-Repost
+              </h2>
+              <p className="ctgm-muted mt-1">
+                Automatically publishes and reposts a fresh daily KJV Scripture and Morning Sermon outline every morning (6:00 AM EAT) for the next 3 years (1,095 days).
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-end gap-3 pt-1">
+            <div>
+              <label className="block font-medium mb-1">Start Date</label>
+              <input
+                type="date"
+                value={seedStartDate}
+                onChange={(e) => setSeedStartDate(e.target.value)}
+                className="px-3 py-2 rounded border ctgm-surface font-mono-data"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={() => runThreeYearAction('seed_3year')}
+              className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {seeding ? 'Scheduling 1,095 Days...' : 'Generate 3-Year Daily Schedule (1,095 Days)'}
+            </button>
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={() => runThreeYearAction('repost_today')}
+              className="px-4 py-2 rounded ctgm-btn-accent font-semibold cursor-pointer disabled:opacity-60"
+            >
+              Repost This Morning’s Word Now
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -93,6 +162,9 @@ export function StudioEventsAttendanceScriptures({
               setScForm({ ...scForm, bible_book: '', chapter_verse: '', scripture_text: '', reflection: '' });
               await refresh();
               onSaved('Daily scripture published/scheduled.');
+            } else {
+              const d = await res.json().catch(() => ({}));
+              onSaved(`Error: ${d.error || 'Could not save scripture.'}`);
             }
           }}
           className="ctgm-surface border rounded p-6 space-y-3 text-xs h-fit"
@@ -121,20 +193,28 @@ export function StudioEventsAttendanceScriptures({
                   <div className="font-semibold">{s.bible_book} {s.chapter_verse} ({s.translation})</div>
                   <div className="font-mono-data ctgm-muted">{s.scripture_date}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await fetch(`/api/admin/resource?table=scriptures&id=${s.id}`, { method: 'DELETE' });
-                    await refresh();
-                    onSaved('Scripture removed.');
-                  }}
-                  className="text-red-600 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {canRectify && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`/api/admin/resource?table=scriptures&id=${s.id}`, { method: 'DELETE' });
+                      if (res.ok) {
+                        await refresh();
+                        onSaved('Scripture removed.');
+                      } else {
+                        const d = await res.json().catch(() => ({}));
+                        onSaved(`Error: ${d.error || 'Could not remove scripture.'}`);
+                      }
+                    }}
+                    className="text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
+        </div>
         </div>
       </div>
     );
@@ -180,6 +260,9 @@ export function StudioEventsAttendanceScriptures({
         setEditingEvId(null);
         await refresh();
         onSaved(editingEvId ? 'Event & poster updated.' : 'Event & poster published.');
+      } else {
+        const d = await res.json().catch(() => ({}));
+        onSaved(`Error: ${d.error || 'Could not save event.'}`);
       }
     };
 
@@ -300,43 +383,50 @@ export function StudioEventsAttendanceScriptures({
                     <div className="ctgm-muted font-mono-data">{ev.event_date} · {ev.status}</div>
                   </div>
                 </div>
-                <div className="flex gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingEvId(ev.id);
-                      setEvForm({
-                        title: ev.title,
-                        description: ev.description || '',
-                        theme: ev.theme || '',
-                        event_date: ev.event_date,
-                        start_time: ev.start_time || '',
-                        end_time: ev.end_time || '',
-                        venue: ev.venue,
-                        main_speaker: ev.main_speaker || '',
-                        participating_ministers: (ev.participating_ministers || []).join(', '),
-                        poster_url: ev.poster_url || '',
-                        poster_position: ev.poster_position || 'center center',
-                        additional_photos: ev.additional_photos || [],
-                        status: ev.status,
-                      });
-                    }}
-                    className="underline cursor-pointer"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await fetch(`/api/admin/resource?table=events&id=${ev.id}`, { method: 'DELETE' });
-                      await refresh();
-                      onSaved('Event deleted.');
-                    }}
-                    className="text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+                {canRectify && (
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingEvId(ev.id);
+                        setEvForm({
+                          title: ev.title,
+                          description: ev.description || '',
+                          theme: ev.theme || '',
+                          event_date: ev.event_date,
+                          start_time: ev.start_time || '',
+                          end_time: ev.end_time || '',
+                          venue: ev.venue,
+                          main_speaker: ev.main_speaker || '',
+                          participating_ministers: (ev.participating_ministers || []).join(', '),
+                          poster_url: ev.poster_url || '',
+                          poster_position: ev.poster_position || 'center center',
+                          additional_photos: ev.additional_photos || [],
+                          status: ev.status,
+                        });
+                      }}
+                      className="underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(`/api/admin/resource?table=events&id=${ev.id}`, { method: 'DELETE' });
+                        if (res.ok) {
+                          await refresh();
+                          onSaved('Event deleted.');
+                        } else {
+                          const d = await res.json().catch(() => ({}));
+                          onSaved(`Error: ${d.error || 'Could not delete event.'}`);
+                        }
+                      }}
+                      className="text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -360,7 +450,7 @@ export function StudioEventsAttendanceScriptures({
           });
           const data = await res.json();
           if (!res.ok) {
-            onSaved(data.error || 'Could not add attendance record.');
+            onSaved(`Error: ${data.error || 'Could not add attendance record.'}`);
           } else {
             setAttForm({ ...attForm, participant_name: '', phone_number: '', remarks: '' });
             await loadAttendance();
@@ -400,7 +490,14 @@ export function StudioEventsAttendanceScriptures({
 
       <div className="ctgm-surface border rounded p-6 space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-serif-editorial text-xl font-semibold">Attendance Register & Editable Dates ({attRecords.length})</h3>
+          <div>
+            <h3 className="font-serif-editorial text-xl font-semibold">Attendance Register ({attRecords.length})</h3>
+            {!canRectify && (
+              <p className="ctgm-muted text-[11px] mt-0.5">
+                Add-Only Mode: Only Manager or permitted leaders can edit or delete existing attendance records.
+              </p>
+            )}
+          </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -457,57 +554,77 @@ export function StudioEventsAttendanceScriptures({
                   {canSeePhones && <td className="py-2 pr-3 font-mono-data">{r.phone_number || '—'}</td>}
                   <td className="py-2 pr-3">{r.meeting_title}</td>
                   <td className="py-2 pr-3">
-                    <input
-                      type="date"
-                      value={r.attendance_date}
-                      onChange={async (e) => {
-                        const res = await fetch('/api/attendance', {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ id: r.id, attendance_date: e.target.value }),
-                        });
-                        if (res.ok) {
-                          await loadAttendance();
-                          onSaved('Attendance date updated.');
-                        } else {
-                          const d = await res.json();
-                          onSaved(d.error || 'Date update failed.');
-                        }
-                      }}
-                      className="px-2 py-1 rounded border ctgm-surface font-mono-data"
-                    />
+                    {canRectify ? (
+                      <input
+                        type="date"
+                        value={r.attendance_date}
+                        onChange={async (e) => {
+                          const res = await fetch('/api/attendance', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ id: r.id, attendance_date: e.target.value }),
+                          });
+                          if (res.ok) {
+                            await loadAttendance();
+                            onSaved('Attendance date updated.');
+                          } else {
+                            const d = await res.json().catch(() => ({}));
+                            onSaved(`Error: ${d.error || 'Date update failed.'}`);
+                          }
+                        }}
+                        className="px-2 py-1 rounded border ctgm-surface font-mono-data"
+                      />
+                    ) : (
+                      <span className="font-mono-data">{r.attendance_date}</span>
+                    )}
                   </td>
                   <td className="py-2 pr-3">
-                    <select
-                      value={r.status}
-                      onChange={async (e) => {
-                        await fetch('/api/attendance', {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ id: r.id, status: e.target.value }),
-                        });
-                        await loadAttendance();
-                      }}
-                      className="px-2 py-1 rounded border ctgm-surface"
-                    >
-                      <option>Present</option>
-                      <option>Absent</option>
-                      <option>Excused</option>
-                    </select>
+                    {canRectify ? (
+                      <select
+                        value={r.status}
+                        onChange={async (e) => {
+                          const res = await fetch('/api/attendance', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ id: r.id, status: e.target.value }),
+                          });
+                          if (res.ok) {
+                            await loadAttendance();
+                          } else {
+                            const d = await res.json().catch(() => ({}));
+                            onSaved(`Error: ${d.error || 'Status update failed.'}`);
+                          }
+                        }}
+                        className="px-2 py-1 rounded border ctgm-surface"
+                      >
+                        <option>Present</option>
+                        <option>Absent</option>
+                        <option>Excused</option>
+                      </select>
+                    ) : (
+                      <span>{r.status}</span>
+                    )}
                   </td>
                   <td className="py-2 text-right">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await fetch(`/api/attendance?id=${r.id}`, { method: 'DELETE' });
-                        await loadAttendance();
-                        await refresh();
-                        onSaved('Attendance record deleted.');
-                      }}
-                      className="text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {canRectify && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await fetch(`/api/attendance?id=${r.id}`, { method: 'DELETE' });
+                          if (res.ok) {
+                            await loadAttendance();
+                            await refresh();
+                            onSaved('Attendance record deleted.');
+                          } else {
+                            const d = await res.json().catch(() => ({}));
+                            onSaved(`Error: ${d.error || 'Could not delete record.'}`);
+                          }
+                        }}
+                        className="text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

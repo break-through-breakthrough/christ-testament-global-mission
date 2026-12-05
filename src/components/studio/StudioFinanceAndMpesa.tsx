@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, Printer, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
-import { isFinanceOfficer } from '@/lib/permissions';
+import { isFinanceOfficer, canRectifyExisting } from '@/lib/permissions';
 import { exportFinancialExcel, exportFinancialReportPdf } from '@/lib/reports';
 import type { FinancialCollection, FinancialExpenditure, MpesaConfig } from '@/lib/types';
 
@@ -17,6 +17,12 @@ export function StudioFinanceMpesaImpact({
 }) {
   const { organization, projects, events, impactSummary, user, refresh } = usePortal();
   const canFinance = isFinanceOfficer(user?.role);
+  const canRectify = canRectifyExisting(user);
+
+  const reportError = async (res: Response, fallback: string) => {
+    const d = await res.json().catch(() => ({}));
+    onSaved(`Error: ${d.error || fallback}`);
+  };
 
   const [collections, setCollections] = useState<FinancialCollection[]>([]);
   const [expenditures, setExpenditures] = useState<FinancialExpenditure[]>([]);
@@ -82,6 +88,10 @@ export function StudioFinanceMpesaImpact({
   };
 
   useEffect(() => {
+    setMpesaCfg(organization.mpesa_config);
+  }, [organization]);
+
+  useEffect(() => {
     if (canFinance && (section === 'finance' || section === 'mpesa' || section === 'reports')) {
       loadFinance();
     }
@@ -111,6 +121,8 @@ export function StudioFinanceMpesaImpact({
       if (res.ok && data.url) {
         setExpForm((prev) => ({ ...prev, receipt_url: data.url }));
         onSaved('Receipt uploaded.');
+      } else {
+        onSaved(`Error: ${data.error || 'Receipt upload failed.'}`);
       }
     };
 
@@ -146,6 +158,8 @@ export function StudioFinanceMpesaImpact({
                 await loadFinance();
                 await refresh();
                 onSaved('Collection recorded.');
+              } else {
+                await reportError(res, 'Could not record collection.');
               }
             }}
             className="ctgm-surface border rounded p-6 space-y-3 text-xs"
@@ -181,6 +195,8 @@ export function StudioFinanceMpesaImpact({
                 await loadFinance();
                 await refresh();
                 onSaved('Expenditure recorded.');
+              } else {
+                await reportError(res, 'Could not record expenditure.');
               }
             }}
             className="ctgm-surface border rounded p-6 space-y-3 text-xs"
@@ -218,16 +234,19 @@ export function StudioFinanceMpesaImpact({
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="font-mono-data font-semibold">{formatKES(c.amount_kes)}</span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await fetch(`/api/finance?kind=collection&id=${c.id}`, { method: 'DELETE' });
-                        await loadFinance();
-                      }}
-                      className="text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {canRectify && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await fetch(`/api/finance?kind=collection&id=${c.id}`, { method: 'DELETE' });
+                          if (res.ok) await loadFinance();
+                          else await reportError(res, 'Could not delete collection.');
+                        }}
+                        className="text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -245,16 +264,19 @@ export function StudioFinanceMpesaImpact({
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="font-mono-data font-semibold">{formatKES(e.amount_kes)}</span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await fetch(`/api/finance?kind=expenditure&id=${e.id}`, { method: 'DELETE' });
-                        await loadFinance();
-                      }}
-                      className="text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {canRectify && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await fetch(`/api/finance?kind=expenditure&id=${e.id}`, { method: 'DELETE' });
+                          if (res.ok) await loadFinance();
+                          else await reportError(res, 'Could not delete expenditure.');
+                        }}
+                        className="text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -283,6 +305,8 @@ export function StudioFinanceMpesaImpact({
             if (res.ok) {
               await refresh();
               onSaved('Official M-Pesa configuration updated.');
+            } else {
+              await reportError(res, 'Only Manager or permitted leaders can update M-Pesa settings.');
             }
           }}
           className="ctgm-surface border rounded p-6 space-y-4 text-xs"
@@ -384,6 +408,8 @@ export function StudioFinanceMpesaImpact({
               setImpForm({ ...impForm, location: '', follow_up_progress: '', private_notes: '' });
               await refresh();
               onSaved('Impact record saved.');
+            } else {
+              await reportError(res, 'Could not save impact record.');
             }
           }}
           className="ctgm-surface border rounded p-6 space-y-3"
@@ -421,17 +447,23 @@ export function StudioFinanceMpesaImpact({
                   <div className="font-semibold capitalize">{rec.record_type}: {rec.count} — {rec.location}</div>
                   <div className="ctgm-muted font-mono-data">{rec.record_date} · {rec.minister_responsible || '—'}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await fetch(`/api/admin/resource?table=ministry_impact&id=${rec.id}`, { method: 'DELETE' });
-                    await refresh();
-                    onSaved('Impact record removed.');
-                  }}
-                  className="text-red-600 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {canRectify && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`/api/admin/resource?table=ministry_impact&id=${rec.id}`, { method: 'DELETE' });
+                      if (res.ok) {
+                        await refresh();
+                        onSaved('Impact record removed.');
+                      } else {
+                        await reportError(res, 'Could not remove impact record.');
+                      }
+                    }}
+                    className="text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>

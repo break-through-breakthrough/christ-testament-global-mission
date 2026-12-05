@@ -71,6 +71,12 @@ export function isFinanceOfficer(role?: RoleName | string | null): boolean {
   return role === 'super_administrator' || role === 'administrator' || role === 'treasurer';
 }
 
+export function canRectifyExisting(profile: UserProfile | null | undefined): boolean {
+  if (!profile || !profile.is_active) return false;
+  if (profile.role === 'super_administrator' || profile.role === 'administrator') return true;
+  return (profile.custom_permissions || []).includes('records.rectify');
+}
+
 export function hasPermission(profile: UserProfile | null | undefined, permission: string): boolean {
   if (!profile || !profile.is_active) return false;
   const rolePerms = DEFAULT_ROLE_PERMISSIONS[profile.role] || [];
