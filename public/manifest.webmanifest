@@ -1,0 +1,17 @@
+{
+  "name": "Christ Testament Global Mission",
+  "short_name": "CTGM",
+  "description": "Official Ministry Website & Integrated Leadership Management System for Christ Testament Global Mission",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#161E2E",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

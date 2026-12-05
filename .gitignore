@@ -1,0 +1,9 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env*.local
+.ctgm-security.local.json
+.vercel
+npm-debug.log*

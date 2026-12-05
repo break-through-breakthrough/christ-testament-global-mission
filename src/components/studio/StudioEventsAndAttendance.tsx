@@ -1,0 +1,520 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { Upload, Trash2, Download, Printer } from 'lucide-react';
+import { usePortal } from '@/components/PortalContext';
+import { hasPermission } from '@/lib/permissions';
+import { exportAttendanceExcel, exportAttendancePdf } from '@/lib/reports';
+import type { AttendanceRecord, EventItem } from '@/lib/types';
+
+export function StudioEventsAttendanceScriptures({
+  section,
+  onSaved,
+}: {
+  section: 'scriptures' | 'events' | 'attendance';
+  onSaved: (msg: string) => void;
+}) {
+  const { scriptures, events, organization, user, refresh } = usePortal();
+
+  // Scriptures state
+  const [scForm, setScForm] = useState({
+    bible_book: '',
+    chapter_verse: '',
+    scripture_text: '',
+    translation: 'KJV',
+    copyright_notice: '',
+    scripture_date: new Date().toISOString().slice(0, 10),
+    reflection: '',
+  });
+
+  // Events & Poster Upload state
+  const emptyEvent = {
+    title: '',
+    description: '',
+    theme: '',
+    event_date: new Date().toISOString().slice(0, 10),
+    start_time: '',
+    end_time: '',
+    venue: '',
+    main_speaker: '',
+    participating_ministers: '',
+    poster_url: '',
+    poster_position: 'center center',
+    additional_photos: [] as string[],
+    status: 'upcoming' as EventItem['status'],
+  };
+  const [evForm, setEvForm] = useState(emptyEvent);
+  const [editingEvId, setEditingEvId] = useState<string | null>(null);
+
+  // Attendance state (Full Editor View including Private Phone Numbers)
+  const [attRecords, setAttRecords] = useState<AttendanceRecord[]>([]);
+  const [attFilters, setAttFilters] = useState({ date: '', month: '', year: '', church: '', eventId: '', q: '' });
+  const [attForm, setAttForm] = useState({
+    participant_name: '',
+    church_name: '',
+    church_location: '',
+    phone_number: '',
+    event_id: '',
+    meeting_title: '',
+    attendance_date: new Date().toISOString().slice(0, 10),
+    status: 'Present' as AttendanceRecord['status'],
+    category: 'Member' as AttendanceRecord['category'],
+    remarks: '',
+  });
+
+  const loadAttendance = async () => {
+    const params = new URLSearchParams();
+    Object.entries(attFilters).forEach(([k, v]) => {
+      if (v) params.set(k, v);
+    });
+    const res = await fetch(`/api/attendance?${params.toString()}`, { cache: 'no-store' });
+    const data = await res.json();
+    if (res.ok) setAttRecords(data.records || []);
+  };
+
+  useEffect(() => {
+    if (section === 'attendance') {
+      loadAttendance();
+    }
+  }, [section, attFilters.date, attFilters.month, attFilters.year, attFilters.church, attFilters.eventId, attFilters.q]);
+
+  if (section === 'scriptures') {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const res = await fetch('/api/admin/resource', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ table: 'scriptures', payload: { ...scForm, is_scheduled: true } }),
+            });
+            if (res.ok) {
+              setScForm({ ...scForm, bible_book: '', chapter_verse: '', scripture_text: '', reflection: '' });
+              await refresh();
+              onSaved('Daily scripture published/scheduled.');
+            }
+          }}
+          className="ctgm-surface border rounded p-6 space-y-3 text-xs h-fit"
+        >
+          <h2 className="font-serif-editorial text-2xl font-semibold">Publish or Schedule Daily Scripture</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input type="text" required placeholder="Bible Book (e.g. Matthew)" value={scForm.bible_book} onChange={(e) => setScForm({ ...scForm, bible_book: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+            <input type="text" required placeholder="Chapter & Verse (28:19-20)" value={scForm.chapter_verse} onChange={(e) => setScForm({ ...scForm, chapter_verse: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+            <input type="text" required placeholder="Translation (KJV, NIV...)" value={scForm.translation} onChange={(e) => setScForm({ ...scForm, translation: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+          </div>
+          <input type="date" required value={scForm.scripture_date} onChange={(e) => setScForm({ ...scForm, scripture_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+          <textarea rows={3} required placeholder="Scripture verse text..." value={scForm.scripture_text} onChange={(e) => setScForm({ ...scForm, scripture_text: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <textarea rows={2} placeholder="Optional reflection..." value={scForm.reflection} onChange={(e) => setScForm({ ...scForm, reflection: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <input type="text" placeholder="Translation copyright attribution (if applicable)" value={scForm.copyright_notice} onChange={(e) => setScForm({ ...scForm, copyright_notice: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <button type="submit" className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
+            Save Scripture
+          </button>
+        </form>
+
+        <div className="ctgm-surface border rounded p-6 space-y-3">
+          <h3 className="font-serif-editorial text-xl font-semibold">Scheduled Scriptures ({scriptures.length})</h3>
+          <div className="space-y-2 max-h-96 overflow-y-auto text-xs">
+            {scriptures.map((s) => (
+              <div key={s.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-3">
+                <div>
+                  <div className="font-semibold">{s.bible_book} {s.chapter_verse} ({s.translation})</div>
+                  <div className="font-mono-data ctgm-muted">{s.scripture_date}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch(`/api/admin/resource?table=scriptures&id=${s.id}`, { method: 'DELETE' });
+                    await refresh();
+                    onSaved('Scripture removed.');
+                  }}
+                  className="text-red-600 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (section === 'events') {
+    const uploadPoster = async (file: File, target: 'poster' | 'gallery') => {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('bucket', 'event-posters');
+      const res = await fetch('/api/admin/upload', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        onSaved(data.error || 'Poster upload failed.');
+        return;
+      }
+      if (target === 'poster') {
+        setEvForm((prev) => ({ ...prev, poster_url: data.url }));
+        onSaved('Poster uploaded to Supabase Storage.');
+      } else {
+        setEvForm((prev) => ({ ...prev, additional_photos: [...prev.additional_photos, data.url] }));
+        onSaved('Additional event photo uploaded.');
+      }
+    };
+
+    const saveEvent = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const payload = {
+        ...evForm,
+        participating_ministers: evForm.participating_ministers
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      };
+      const method = editingEvId ? 'PATCH' : 'POST';
+      const res = await fetch('/api/admin/resource', {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table: 'events', id: editingEvId, payload }),
+      });
+      if (res.ok) {
+        setEvForm(emptyEvent);
+        setEditingEvId(null);
+        await refresh();
+        onSaved(editingEvId ? 'Event & poster updated.' : 'Event & poster published.');
+      }
+    };
+
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form onSubmit={saveEvent} className="ctgm-surface border rounded p-6 space-y-3 text-xs">
+          <div className="flex justify-between items-center">
+            <h2 className="font-serif-editorial text-2xl font-semibold">
+              {editingEvId ? 'Edit Event & Poster' : 'Create Event & Upload Poster'}
+            </h2>
+            {editingEvId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingEvId(null);
+                  setEvForm(emptyEvent);
+                }}
+                className="underline cursor-pointer"
+              >
+                Cancel Edit
+              </button>
+            )}
+          </div>
+
+          <input type="text" required placeholder="Event Title" value={evForm.title} onChange={(e) => setEvForm({ ...evForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input type="text" placeholder="Event Theme" value={evForm.theme} onChange={(e) => setEvForm({ ...evForm, theme: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+            <input type="date" required value={evForm.event_date} onChange={(e) => setEvForm({ ...evForm, event_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+            <input type="text" placeholder="Starting Time" value={evForm.start_time} onChange={(e) => setEvForm({ ...evForm, start_time: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+            <input type="text" placeholder="Ending Time" value={evForm.end_time} onChange={(e) => setEvForm({ ...evForm, end_time: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+            <input type="text" required placeholder="Venue" value={evForm.venue} onChange={(e) => setEvForm({ ...evForm, venue: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+            <select value={evForm.status} onChange={(e) => setEvForm({ ...evForm, status: e.target.value as EventItem['status'] })} className="px-3 py-2 rounded border ctgm-surface">
+              <option value="upcoming">Upcoming</option>
+              <option value="past">Past</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </div>
+          <input type="text" placeholder="Main Speaker" value={evForm.main_speaker} onChange={(e) => setEvForm({ ...evForm, main_speaker: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <input type="text" placeholder="Participating Ministers (comma separated)" value={evForm.participating_ministers} onChange={(e) => setEvForm({ ...evForm, participating_ministers: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <textarea rows={2} placeholder="Event Description" value={evForm.description} onChange={(e) => setEvForm({ ...evForm, description: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+
+          {/* Dedicated Event Poster Upload & Crop/Position Controls */}
+          <div className="ctgm-surface-alt border rounded p-4 space-y-2.5">
+            <div className="font-semibold">Event Poster Upload (JPG, JPEG, PNG, WebP)</div>
+            {evForm.poster_url && (
+              <div className="aspect-[16/9] bg-black rounded overflow-hidden border">
+                <img
+                  src={evForm.poster_url}
+                  alt="Poster preview"
+                  style={{ objectPosition: evForm.poster_position }}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2 items-center">
+              <label className="px-3 py-1.5 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" /> {evForm.poster_url ? 'Replace Poster' : 'Upload Poster'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/jpg,image/png,image/webp"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) uploadPoster(f, 'poster');
+                  }}
+                  className="hidden"
+                />
+              </label>
+              <select
+                value={evForm.poster_position}
+                onChange={(e) => setEvForm({ ...evForm, poster_position: e.target.value })}
+                className="px-2.5 py-1.5 rounded border ctgm-surface"
+              >
+                <option value="center center">Position: Center</option>
+                <option value="center top">Position: Top</option>
+                <option value="center bottom">Position: Bottom</option>
+              </select>
+              {evForm.poster_url && (
+                <button
+                  type="button"
+                  onClick={() => setEvForm({ ...evForm, poster_url: '' })}
+                  className="px-2.5 py-1.5 rounded border border-red-300 text-red-700 cursor-pointer"
+                >
+                  Delete Poster
+                </button>
+              )}
+            </div>
+
+            <div className="pt-2 border-t flex flex-wrap gap-2 items-center" style={{ borderColor: 'var(--ctgm-border)' }}>
+              <label className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" /> Add Extra Event Photo ({evForm.additional_photos.length})
+                <input
+                  type="file"
+                  accept="image/jpeg,image/jpg,image/png,image/webp"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) uploadPoster(f, 'gallery');
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          <button type="submit" className="w-full py-2.5 rounded ctgm-btn-primary font-semibold uppercase tracking-wider cursor-pointer">
+            {editingEvId ? 'Save Event Changes' : 'Publish Event'}
+          </button>
+        </form>
+
+        <div className="ctgm-surface border rounded p-6 space-y-3">
+          <h3 className="font-serif-editorial text-xl font-semibold">Manage Events ({events.length})</h3>
+          <div className="space-y-2.5 max-h-[540px] overflow-y-auto text-xs">
+            {events.map((ev) => (
+              <div key={ev.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {ev.poster_url && <img src={ev.poster_url} alt={ev.title} className="w-14 h-10 rounded object-cover border shrink-0" />}
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{ev.title}</div>
+                    <div className="ctgm-muted font-mono-data">{ev.event_date} · {ev.status}</div>
+                  </div>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingEvId(ev.id);
+                      setEvForm({
+                        title: ev.title,
+                        description: ev.description || '',
+                        theme: ev.theme || '',
+                        event_date: ev.event_date,
+                        start_time: ev.start_time || '',
+                        end_time: ev.end_time || '',
+                        venue: ev.venue,
+                        main_speaker: ev.main_speaker || '',
+                        participating_ministers: (ev.participating_ministers || []).join(', '),
+                        poster_url: ev.poster_url || '',
+                        poster_position: ev.poster_position || 'center center',
+                        additional_photos: ev.additional_photos || [],
+                        status: ev.status,
+                      });
+                    }}
+                    className="underline cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await fetch(`/api/admin/resource?table=events&id=${ev.id}`, { method: 'DELETE' });
+                      await refresh();
+                      onSaved('Event deleted.');
+                    }}
+                    className="text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ATTENDANCE MANAGEMENT (Editable dates, duplicate guard, private phones)
+  const canSeePhones = hasPermission(user, 'attendance.view_phones');
+
+  return (
+    <div className="space-y-6">
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const res = await fetch('/api/attendance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(attForm),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            onSaved(data.error || 'Could not add attendance record.');
+          } else {
+            setAttForm({ ...attForm, participant_name: '', phone_number: '', remarks: '' });
+            await loadAttendance();
+            await refresh();
+            onSaved('Attendance record saved.');
+          }
+        }}
+        className="ctgm-surface border rounded p-6 space-y-3 text-xs"
+      >
+        <h2 className="font-serif-editorial text-2xl font-semibold">Record Attendance (Current or Historical Date)</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <input type="text" required placeholder="Participant Full Name" value={attForm.participant_name} onChange={(e) => setAttForm({ ...attForm, participant_name: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+          <input type="text" required placeholder="Church Name" value={attForm.church_name} onChange={(e) => setAttForm({ ...attForm, church_name: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+          <input type="text" placeholder="Church Location" value={attForm.church_location} onChange={(e) => setAttForm({ ...attForm, church_location: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+          <input type="text" placeholder="Phone (Admin Only)" value={attForm.phone_number} onChange={(e) => setAttForm({ ...attForm, phone_number: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+          <input type="text" required placeholder="Meeting / Event Name" value={attForm.meeting_title} onChange={(e) => setAttForm({ ...attForm, meeting_title: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+          <select value={attForm.event_id} onChange={(e) => setAttForm({ ...attForm, event_id: e.target.value })} className="px-3 py-2 rounded border ctgm-surface">
+            <option value="">Link to Event (Optional)</option>
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id}>{ev.title}</option>
+            ))}
+          </select>
+          <input type="date" required value={attForm.attendance_date} onChange={(e) => setAttForm({ ...attForm, attendance_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+          <select value={attForm.category} onChange={(e) => setAttForm({ ...attForm, category: e.target.value as AttendanceRecord['category'] })} className="px-3 py-2 rounded border ctgm-surface">
+            <option>Member</option>
+            <option>Visitor</option>
+            <option>New Convert</option>
+            <option>Youth</option>
+            <option>Child</option>
+            <option>Minister</option>
+          </select>
+        </div>
+        <button type="submit" className="px-5 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
+          Save Attendance Entry
+        </button>
+      </form>
+
+      <div className="ctgm-surface border rounded p-6 space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-serif-editorial text-xl font-semibold">Attendance Register & Editable Dates ({attRecords.length})</h3>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                exportAttendancePdf({
+                  org: organization,
+                  records: attRecords,
+                  includePhones: canSeePhones,
+                  printableSignSheet: false,
+                })
+              }
+              className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" /> Download PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => exportAttendanceExcel(attRecords, canSeePhones)}
+              className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> Export Excel
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+          <input type="text" placeholder="Search name/church..." value={attFilters.q} onChange={(e) => setAttFilters({ ...attFilters, q: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface" />
+          <input type="text" placeholder="Filter church..." value={attFilters.church} onChange={(e) => setAttFilters({ ...attFilters, church: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface" />
+          <input type="date" value={attFilters.date} onChange={(e) => setAttFilters({ ...attFilters, date: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface font-mono-data" />
+          <input type="month" value={attFilters.month} onChange={(e) => setAttFilters({ ...attFilters, month: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface font-mono-data" />
+          <input type="number" placeholder="Year (2026)" value={attFilters.year} onChange={(e) => setAttFilters({ ...attFilters, year: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface font-mono-data" />
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead>
+              <tr className="border-b ctgm-muted" style={{ borderColor: 'var(--ctgm-border)' }}>
+                <th className="py-2 pr-3">#</th>
+                <th className="py-2 pr-3">Participant</th>
+                <th className="py-2 pr-3">Church</th>
+                {canSeePhones && <th className="py-2 pr-3">Phone (Admin)</th>}
+                <th className="py-2 pr-3">Meeting</th>
+                <th className="py-2 pr-3">Editable Date</th>
+                <th className="py-2 pr-3">Status</th>
+                <th className="py-2 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {attRecords.map((r, i) => (
+                <tr key={r.id} className="border-b last:border-0" style={{ borderColor: 'var(--ctgm-border)' }}>
+                  <td className="py-2 pr-3 font-mono-data">{i + 1}</td>
+                  <td className="py-2 pr-3 font-semibold">{r.participant_name}</td>
+                  <td className="py-2 pr-3">{r.church_name}</td>
+                  {canSeePhones && <td className="py-2 pr-3 font-mono-data">{r.phone_number || '—'}</td>}
+                  <td className="py-2 pr-3">{r.meeting_title}</td>
+                  <td className="py-2 pr-3">
+                    <input
+                      type="date"
+                      value={r.attendance_date}
+                      onChange={async (e) => {
+                        const res = await fetch('/api/attendance', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ id: r.id, attendance_date: e.target.value }),
+                        });
+                        if (res.ok) {
+                          await loadAttendance();
+                          onSaved('Attendance date updated.');
+                        } else {
+                          const d = await res.json();
+                          onSaved(d.error || 'Date update failed.');
+                        }
+                      }}
+                      className="px-2 py-1 rounded border ctgm-surface font-mono-data"
+                    />
+                  </td>
+                  <td className="py-2 pr-3">
+                    <select
+                      value={r.status}
+                      onChange={async (e) => {
+                        await fetch('/api/attendance', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ id: r.id, status: e.target.value }),
+                        });
+                        await loadAttendance();
+                      }}
+                      className="px-2 py-1 rounded border ctgm-surface"
+                    >
+                      <option>Present</option>
+                      <option>Absent</option>
+                      <option>Excused</option>
+                    </select>
+                  </td>
+                  <td className="py-2 text-right">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await fetch(`/api/attendance?id=${r.id}`, { method: 'DELETE' });
+                        await loadAttendance();
+                        await refresh();
+                        onSaved('Attendance record deleted.');
+                      }}
+                      className="text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

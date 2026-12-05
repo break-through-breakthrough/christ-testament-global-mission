@@ -1,0 +1,172 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { Menu, X, Shield, User as UserIcon } from 'lucide-react';
+import { MinistryLogo } from './MinistryLogo';
+import { usePortal } from './PortalContext';
+import { isLeadershipRole } from '@/lib/permissions';
+import { AuthDialog } from './AuthDialog';
+
+const NAV_LINKS = [
+  { href: '/', label: 'Home' },
+  { href: '/scriptures', label: 'Scriptures' },
+  { href: '/events', label: 'Events' },
+  { href: '/ministry', label: 'Ministry & Impact' },
+  { href: '/media', label: 'Sermons & Media' },
+  { href: '/giving', label: 'Giving' },
+  { href: '/about', label: 'About & Contact' },
+];
+
+export function SiteHeader() {
+  const pathname = usePathname();
+  const { organization, user, supabaseConfigured } = usePortal();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+
+  useEffect(() => {
+    const closeOnResize = () => {
+      if (window.innerWidth >= 1024) setMobileOpen(false);
+    };
+    window.addEventListener('resize', closeOnResize);
+    window.addEventListener('orientationchange', closeOnResize);
+    return () => {
+      window.removeEventListener('resize', closeOnResize);
+      window.removeEventListener('orientationchange', closeOnResize);
+    };
+  }, []);
+
+  const isLeader = isLeadershipRole(user?.role);
+
+  return (
+    <>
+      {!supabaseConfigured && (
+        <div className="bg-amber-950 text-amber-100 text-xs px-4 py-2 text-center border-b border-amber-800 no-print">
+          <strong>Setup Notice:</strong> Supabase credentials are not yet configured in{' '}
+          <code className="font-mono-data">.env.local</code>. Add{' '}
+          <code className="font-mono-data">NEXT_PUBLIC_SUPABASE_URL</code>,{' '}
+          <code className="font-mono-data">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>, and{' '}
+          <code className="font-mono-data">SUPABASE_SERVICE_ROLE_KEY</code>, and run{' '}
+          <code className="font-mono-data">supabase/migrations/001_initial_schema.sql</code> to enable live persistence.
+        </div>
+      )}
+
+      <header
+        className="sticky top-0 z-40 border-b border-white/10 text-white safe-top no-print"
+        style={{ backgroundColor: 'var(--ctgm-nav)' }}
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <Link href="/" className="flex items-center gap-3 min-w-0">
+            <MinistryLogo
+              logoUrl={organization.logo_url}
+              name={organization.name}
+              widthPx={Math.min(44, organization.logo_width_px || 40)}
+            />
+            <div className="min-w-0">
+              <div className="font-serif-editorial font-semibold text-base sm:text-lg tracking-wide truncate uppercase">
+                {organization.name}
+              </div>
+              <div className="text-[11px] text-slate-300 truncate hidden sm:block">
+                {organization.short_name} · Official Ministry Portal
+              </div>
+            </div>
+          </Link>
+
+          <nav className="hidden lg:flex items-center gap-1" aria-label="Primary navigation">
+            {NAV_LINKS.map((item) => {
+              const active = pathname === item.href;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`px-3 py-2 text-xs font-medium tracking-wide transition rounded ${
+                    active
+                      ? 'text-white bg-white/12 border-b-2 border-[#C6A464]'
+                      : 'text-slate-300 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/studio"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/20 text-xs font-medium text-slate-200 hover:text-white hover:border-[#C6A464] transition"
+            >
+              <Shield className="w-3.5 h-3.5 text-[#C6A464]" />
+              {isLeader ? 'Leadership Studio' : 'Leadership Portal'}
+            </Link>
+
+            {user ? (
+              <Link
+                href="/profile"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-xs font-medium"
+              >
+                <UserIcon className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline max-w-[120px] truncate">{user.full_name}</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthOpen(true)}
+                className="px-3.5 py-1.5 rounded text-xs font-semibold cursor-pointer transition"
+                style={{ backgroundColor: 'var(--ctgm-accent)', color: '#ffffff' }}
+              >
+                Sign In
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileOpen((v) => !v)}
+              className="lg:hidden p-2 rounded border border-white/15 hover:bg-white/10"
+              aria-label="Toggle mobile menu"
+            >
+              {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Drawer */}
+        {mobileOpen && (
+          <div className="lg:hidden border-t border-white/10 px-4 py-4 space-y-1 bg-black/25">
+            {NAV_LINKS.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className={`block px-3 py-2.5 rounded text-sm font-medium ${
+                  pathname === item.href ? 'bg-white/15 text-white' : 'text-slate-300'
+                }`}
+              >
+                {item.label}
+              </Link>
+            ))}
+            <div className="pt-2 border-t border-white/10 flex flex-col gap-1">
+              <Link
+                href="/profile"
+                onClick={() => setMobileOpen(false)}
+                className="px-3 py-2.5 rounded text-sm font-medium text-slate-200"
+              >
+                Profile & My Notes
+              </Link>
+              <Link
+                href="/studio"
+                onClick={() => setMobileOpen(false)}
+                className="px-3 py-2.5 rounded text-sm font-semibold text-[#C6A464]"
+              >
+                Leadership Management Studio
+              </Link>
+            </div>
+          </div>
+        )}
+      </header>
+
+      <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
+    </>
+  );
+}

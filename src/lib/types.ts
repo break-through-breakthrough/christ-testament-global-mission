@@ -1,0 +1,270 @@
+export type RoleName =
+  | 'super_administrator'
+  | 'administrator'
+  | 'general_secretary'
+  | 'treasurer'
+  | 'pastor_minister'
+  | 'department_leader'
+  | 'authorized_editor'
+  | 'viewer';
+
+export interface UserProfile {
+  id: string;
+  full_name: string;
+  email: string;
+  avatar_url?: string | null;
+  role: RoleName;
+  department?: string | null;
+  position_title?: string | null;
+  custom_permissions: string[];
+  notifications_enabled: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ThemeConfig {
+  mode: 'light' | 'dark';
+  primary: string;
+  secondary: string;
+  accent: string;
+  background: string;
+  surface: string;
+  text: string;
+  navigation: string;
+  buttons: string;
+  footer: string;
+  font_scale: 'compact' | 'standard' | 'large';
+}
+
+export interface MpesaConfig {
+  paybill_number: string;
+  paybill_account_label: string;
+  till_number: string;
+  till_name: string;
+  treasurer_name: string;
+  treasurer_public_payment_number: string;
+  treasurer_number_approved_public: boolean;
+  other_methods: string;
+}
+
+export interface OrganizationSettings {
+  id: number;
+  name: string;
+  short_name: string;
+  motto: string;
+  vision: string;
+  mission: string;
+  core_values: string[];
+  ministry_history: string;
+  about_text: string;
+  statement_of_faith: string;
+  objectives: string[];
+  logo_url?: string | null;
+  logo_width_px: number;
+  official_email: string;
+  official_contact_phone: string;
+  physical_location: string;
+  service_times: Array<{ day: string; time: string }>;
+  social_links: {
+    youtube: string;
+    facebook: string;
+    whatsapp_channel: string;
+    instagram?: string;
+  };
+  mpesa_config: MpesaConfig;
+  theme_config: ThemeConfig;
+}
+
+export interface ScriptureItem {
+  id: string;
+  bible_book: string;
+  chapter_verse: string;
+  scripture_text: string;
+  translation: string;
+  copyright_notice?: string | null;
+  scripture_date: string;
+  reflection?: string | null;
+  is_scheduled: boolean;
+}
+
+export interface LeaderItem {
+  id: string;
+  full_name: string;
+  official_position: string;
+  hierarchy_rank: number;
+  department: string;
+  photo_url?: string | null;
+  biography?: string | null;
+  responsibilities?: string | null;
+  ministry_experience?: string | null;
+  approved_public_contact?: string | null;
+  is_active: boolean;
+}
+
+export interface EventItem {
+  id: string;
+  title: string;
+  description?: string | null;
+  theme?: string | null;
+  event_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
+  venue: string;
+  main_speaker?: string | null;
+  participating_ministers: string[];
+  poster_url?: string | null;
+  poster_position: string;
+  additional_photos: string[];
+  video_links: Array<{ title: string; platform: string; url: string }>;
+  status: 'upcoming' | 'past' | 'cancelled';
+}
+
+export interface AttendanceRecord {
+  id: string;
+  participant_name: string;
+  church_name: string;
+  church_location?: string | null;
+  phone_number?: string | null; // Stripped on public endpoints
+  event_id?: string | null;
+  meeting_title: string;
+  attendance_date: string;
+  status: 'Present' | 'Absent' | 'Excused';
+  category: 'Member' | 'Visitor' | 'New Convert' | 'Youth' | 'Child' | 'Minister';
+  remarks?: string | null;
+}
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  description?: string | null;
+  location?: string | null;
+  objectives?: string | null;
+  project_leader?: string | null;
+  budget_kes: number;
+  raised_kes?: number;
+  expenditure_kes?: number;
+  start_date?: string | null;
+  expected_completion_date?: string | null;
+  photos: string[];
+  videos: string[];
+  progress_reports: Array<{ date: string; summary: string }>;
+  status: 'planned' | 'active' | 'completed';
+}
+
+export interface FinancialCollection {
+  id: string;
+  collection_date: string;
+  category: string;
+  amount_kes: number;
+  event_id?: string | null;
+  project_id?: string | null;
+  payment_method: string;
+  reference: string;
+  treasurer_responsible?: string | null;
+  verified: boolean;
+  remarks?: string | null;
+}
+
+export interface FinancialExpenditure {
+  id: string;
+  expenditure_date: string;
+  purpose: string;
+  amount_kes: number;
+  recipient_supplier: string;
+  responsible_person: string;
+  event_id?: string | null;
+  project_id?: string | null;
+  receipt_url?: string | null;
+  remarks?: string | null;
+}
+
+export interface MinistryImpactRecord {
+  id: string;
+  event_id?: string | null;
+  record_type: 'salvation' | 'baptism';
+  record_date: string;
+  location: string;
+  count: number;
+  minister_responsible?: string | null;
+  follow_up_progress?: string | null;
+  private_notes?: string | null;
+  approved_for_aggregate: boolean;
+}
+
+export interface SermonItem {
+  id: string;
+  title: string;
+  preacher: string;
+  sermon_date: string;
+  bible_reference?: string | null;
+  description?: string | null;
+  youtube_url?: string | null;
+  facebook_url?: string | null;
+  audio_url?: string | null;
+  sermon_notes?: string | null;
+  category: string;
+}
+
+export interface MediaGalleryItem {
+  id: string;
+  title: string;
+  category: string;
+  media_type: 'image' | 'video';
+  media_url: string;
+  platform?: string | null;
+  caption?: string | null;
+  media_date: string;
+}
+
+export interface UpdatePost {
+  id: string;
+  title: string;
+  category: string;
+  body: string;
+  status: 'draft' | 'scheduled' | 'published' | 'archived';
+  publish_at: string;
+  author_name?: string | null;
+}
+
+export interface PrayerRequestItem {
+  id: string;
+  submitter_name?: string | null;
+  category: string;
+  request_text: string;
+  request_date: string;
+  is_public_approved: boolean;
+  status: 'received' | 'praying' | 'answered';
+}
+
+export interface CommentItem {
+  id: string;
+  target_type: 'event' | 'sermon' | 'update' | 'post';
+  target_id: string;
+  parent_id?: string | null;
+  author_name: string;
+  body: string;
+  status: 'pending' | 'approved' | 'rejected' | 'reported';
+  created_at: string;
+}
+
+export interface UserNoteItem {
+  id: string;
+  user_id: string;
+  title: string;
+  scripture_reference?: string | null;
+  category: string;
+  content: string;
+  is_shared: boolean;
+  updated_at: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  actor_email?: string | null;
+  actor_role?: string | null;
+  action: string;
+  target_table?: string | null;
+  target_id?: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
