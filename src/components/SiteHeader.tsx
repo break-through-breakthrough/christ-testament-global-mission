@@ -43,9 +43,7 @@ export function SiteHeader() {
     <>
       {!dbConfigured && (
         <div className="bg-amber-950 text-amber-100 text-xs px-4 py-2 text-center border-b border-amber-800 no-print">
-          <strong>Setup Notice:</strong> Neon database is not yet configured in{' '}
-          <code className="font-mono-data">.env.local</code>. Add{' '}
-          <code className="font-mono-data">DATABASE_URL</code> (and Cloudinary credentials for photos) to enable live persistence and uploads.
+          <strong>Setup Notice:</strong> Connect <strong>Neon</strong> (<code className="font-mono-data">DATABASE_URL</code>) and <strong>Cloudinary</strong> in your Vercel Environment Variables (or <code className="font-mono-data">.env.local</code>) and redeploy to enable live persistence and photo uploads.
         </div>
       )}
 
