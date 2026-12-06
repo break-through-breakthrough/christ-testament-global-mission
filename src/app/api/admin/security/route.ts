@@ -29,6 +29,12 @@ export async function GET() {
 export async function PUT(request: Request) {
   const auth = await requirePermission('security.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  if (auth.profile.id === 'manager-quick-pin') {
+    return NextResponse.json(
+      { error: 'Manager Quick PIN sessions cannot modify security credentials.' },
+      { status: 403 }
+    );
+  }
 
   const body = await request.json();
   const action = (body.action || 'change_code') as 'change_code' | 'change_pin';

@@ -70,6 +70,11 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.user_profiles add column if not exists role_temp_start_at timestamptz`,
   `alter table public.user_profiles add column if not exists role_temp_expires_at timestamptz`,
   `alter table public.user_profiles add column if not exists notification_preferences jsonb not null default '{"messages":true,"announcements":true,"devotions":true,"sermons":true,"events":true,"prayer_reminders":true,"leadership_notices":true}'::jsonb`,
+  `alter table public.user_profiles add column if not exists neon_auth_user_id text`,
+  `alter table public.user_profiles add column if not exists email_verified boolean not null default false`,
+  `alter table public.user_profiles add column if not exists is_protected boolean not null default false`,
+  `alter table public.user_profiles drop constraint if exists user_profiles_role_check`,
+  `alter table public.user_profiles add constraint user_profiles_role_check check (role in ('super_admin','super_administrator','administrator','manager','general_secretary','treasurer','pastor_minister','department_leader','authorized_editor','viewer'))`,
   `create unique index if not exists idx_user_profiles_lower_email on public.user_profiles (lower(email))`,
   `create table if not exists public.role_permissions (
     role text primary key,
@@ -77,8 +82,10 @@ const BOOTSTRAP_STATEMENTS: string[] = [
     description text
   )`,
   `insert into public.role_permissions (role, permissions, description) values
+    ('super_admin', '["*"]', 'Permanent Super Administrator with full system authority, security, integrations, and role appointment controls'),
     ('super_administrator', '["*"]', 'Full platform governance, security settings, user roles, and audit logs'),
-    ('administrator', '["org.manage","events.manage","attendance.manage","attendance.view_phones","scriptures.manage","leaders.manage","projects.manage","projects.finance","finance.manage","mpesa.manage","impact.manage","minutes.manage","sermons.manage","media.manage","updates.manage","comments.moderate","prayers.view","reports.export","theme.manage","users.manage","security.manage","records.rectify"]', 'Full operational, financial, impact, M-Pesa, and editorial management'),
+    ('administrator', '["org.manage","events.manage","attendance.manage","attendance.view_phones","scriptures.manage","leaders.manage","projects.manage","projects.finance","finance.manage","mpesa.manage","impact.manage","minutes.manage","sermons.manage","media.manage","updates.manage","comments.moderate","prayers.view","reports.export","theme.manage","users.manage","users.view_emails","security.manage","records.rectify"]', 'Full operational, financial, impact, M-Pesa, and editorial management'),
+    ('manager', '["events.manage","attendance.manage","attendance.view_phones","updates.manage","reports.export","users.manage","users.view_emails","prayers.view"]', 'Membership, login statistics, and approved temporary role manager'),
     ('general_secretary', '["events.manage","attendance.manage","attendance.view_phones","updates.manage","leaders.manage","minutes.manage","reports.export","comments.moderate"]', 'Minutes, attendance registers, official notices, and reports'),
     ('treasurer', '["finance.manage","mpesa.manage","projects.finance","minutes.manage","reports.export"]', 'Collections, expenditures, M-Pesa verification, and financial reports'),
     ('pastor_minister', '["scriptures.manage","sermons.manage","prayers.view","impact.manage","minutes.manage","updates.manage"]', 'Word ministry, prayer care, souls saved, and baptisms'),
@@ -96,6 +103,7 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.security_settings add column if not exists manager_pin_hash text`,
   `alter table public.security_settings add column if not exists vapid_public_key text`,
   `alter table public.security_settings add column if not exists vapid_private_key text`,
+  `alter table public.security_settings add column if not exists super_admin_email text default 'christtestamentglobalmission@gmail.com'`,
   `create table if not exists public.audit_logs (
     id uuid primary key default gen_random_uuid(),
     actor_id uuid,
@@ -488,10 +496,13 @@ export async function ensureDbSchema(): Promise<void> {
           exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'is_published')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'is_published')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'last_login_at')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'is_protected')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'security_settings' and column_name = 'vapid_public_key')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'leadership_minutes')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'push_subscriptions')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'notifications')
+          and exists(select 1 from public.role_permissions where role = 'super_admin')
+          and exists(select 1 from public.role_permissions where role = 'manager')
           and exists(select 1 from public.role_permissions where role = 'administrator' and permissions ? 'impact.manage' and permissions ? 'mpesa.manage')
           and exists(select 1 from public.leaders)
         ) as exists`

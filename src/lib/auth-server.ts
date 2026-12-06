@@ -4,7 +4,7 @@ import path from 'path';
 import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from './db';
-import { hasPermission } from './permissions';
+import { hasPermission, isSuperAdminAccount } from './permissions';
 import type { UserProfile } from './types';
 
 export const QUICK_PIN_COOKIE = 'ctgm_manager_pin';
@@ -132,9 +132,9 @@ export async function getQuickPinManagerProfile(): Promise<UserProfile | null> {
     return {
       id: 'manager-quick-pin',
       full_name: 'Manager Portal Session',
-      email: 'frednyongesa26@gmail.com',
-      role: 'administrator',
-      department: 'Executive Management',
+      email: 'manager@ctgm.local',
+      role: 'manager',
+      department: 'Operations Management',
       position_title: 'Authorized Manager (Quick PIN)',
       custom_permissions: [],
       notifications_enabled: true,
@@ -157,7 +157,8 @@ export async function getSessionUserProfile(): Promise<UserProfile | null> {
           `select id, full_name, email, avatar_url, role, department, position_title,
                   custom_permissions, notifications_enabled, notification_preferences, is_active,
                   last_login_at, login_count, previous_role, previous_custom_permissions,
-                  role_temp_start_at, role_temp_expires_at, created_at
+                  role_temp_start_at, role_temp_expires_at,
+                  neon_auth_user_id, email_verified, is_protected, created_at
            from public.user_profiles
            where id = $1 and is_active = true`,
           [verified.userId]
@@ -229,6 +230,31 @@ export async function requirePermission(permission: string): Promise<
       ok: false,
       status: 403,
       error: `Insufficient permissions (${permission}) for role ${profile.role}.`,
+    };
+  }
+  return { ok: true, profile };
+}
+
+export async function requireSuperAdmin(): Promise<
+  | { ok: true; profile: UserProfile }
+  | { ok: false; status: number; error: string }
+> {
+  const profile = await getSessionUserProfile();
+  if (!profile) {
+    return { ok: false, status: 401, error: 'Authentication required. Please sign in.' };
+  }
+  if (profile.id === 'manager-quick-pin') {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Manager Quick PIN sessions cannot access Super Administrator controls.',
+    };
+  }
+  if (!isSuperAdminAccount(profile)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Super Administrator authorization is required for this operation.',
     };
   }
   return { ok: true, profile };

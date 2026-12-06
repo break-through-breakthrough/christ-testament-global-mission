@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Calendar, HeartHandshake, Users, Video, Image as ImageIcon, UserPlus, LogIn, BellRing } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, HeartHandshake, Users, Video, Image as ImageIcon, UserPlus, LogIn } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { AuthDialog } from '@/components/AuthDialog';
@@ -13,6 +13,7 @@ import { isFinanceOfficer } from '@/lib/permissions';
 
 export default function HomePage() {
   const {
+    loading,
     user,
     organization,
     scriptures,
@@ -24,7 +25,6 @@ export default function HomePage() {
     media,
     impactSummary,
     memberStats,
-    signOut,
   } = usePortal();
   const [authDialogMode, setAuthDialogMode] = useState<'signin' | 'register' | null>(null);
 
@@ -81,7 +81,7 @@ export default function HomePage() {
                 >
                   Support Missions
                 </Link>
-                {!user && (
+                {!loading && !user && (
                   <button
                     type="button"
                     onClick={() => setAuthDialogMode('register')}
@@ -95,76 +95,50 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* 1b. Welcoming Member Invitation & Persistent Community Fellowship */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-10 pb-2">
-          <div
-            className="ctgm-surface border rounded-lg p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
-            style={{ borderColor: 'var(--ctgm-border)' }}
-          >
-            <div className="max-w-3xl space-y-2.5">
-              <div className="inline-flex items-center gap-2 text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-                Free Membership · Open to Everyone
-              </div>
-              <h2 className="font-serif-editorial text-2xl sm:text-3xl font-semibold">
-                Welcome to Christ Testament Global Mission!
-              </h2>
-              <p className="text-sm ctgm-muted leading-relaxed">
-                You are welcome here. Join our growing family of believers and stay connected with God&apos;s Word,
-                fellowship, missions, prayer meetings and ministry updates.
-              </p>
-              <p className="text-sm leading-relaxed">
-                Create your free account today. Registration is completely <strong>FREE</strong> — no subscription
-                fees, no joining charges and no hidden costs. Register today and remain connected with the mission!
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0 min-w-[230px]">
-              {user ? (
-                <div className="ctgm-surface-alt border rounded p-4 space-y-2.5" style={{ borderColor: 'var(--ctgm-border)' }}>
-                  <div className="text-xs font-semibold">
-                    Signed in as {user.full_name}
-                  </div>
-                  <div className="text-[11px] ctgm-muted">
-                    You stay signed in automatically across visits.
-                  </div>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <Link
-                      href="/profile"
-                      className="px-3.5 py-2 rounded ctgm-btn-primary text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <BellRing className="w-3.5 h-3.5" /> Profile &amp; Alerts
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={signOut}
-                      className="px-3.5 py-2 rounded border text-xs font-semibold cursor-pointer hover:opacity-80"
-                    >
-                      Logout
-                    </button>
-                  </div>
+        {/* 1b. Public Welcome Message — Shown ONLY before login based on live Neon Auth/session */}
+        {!loading && !user && (
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-10 pb-2">
+            <div
+              className="ctgm-surface border rounded-lg p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
+              style={{ borderColor: 'var(--ctgm-border)' }}
+            >
+              <div className="max-w-3xl space-y-2.5">
+                <div className="inline-flex items-center gap-2 text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
+                  Free Membership · Open to Everyone
                 </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setAuthDialogMode('register')}
-                    className="px-5 py-3 rounded ctgm-btn-accent text-xs font-semibold uppercase tracking-wider cursor-pointer inline-flex items-center justify-center gap-2"
-                  >
-                    <UserPlus className="w-4 h-4" /> Register for Free
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAuthDialogMode('signin')}
-                    className="px-5 py-3 rounded border text-xs font-semibold uppercase tracking-wider cursor-pointer inline-flex items-center justify-center gap-2 hover:opacity-85"
-                    style={{ borderColor: 'var(--ctgm-border)' }}
-                  >
-                    <LogIn className="w-4 h-4" /> Login to Your Account
-                  </button>
-                </>
-              )}
+                <h2 className="font-serif-editorial text-2xl sm:text-3xl font-semibold">
+                  Welcome to Christ Testament Global Mission!
+                </h2>
+                <p className="text-sm ctgm-muted leading-relaxed">
+                  You are welcome here. Join our growing family of believers and stay connected with God&apos;s Word,
+                  fellowship, missions, prayer meetings and ministry updates.
+                </p>
+                <p className="text-sm leading-relaxed">
+                  Create your free account today. Registration is completely FREE — no subscription fees, no joining
+                  charges and no hidden costs. Register today and remain connected with the mission!
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0 min-w-[230px]">
+                <button
+                  type="button"
+                  onClick={() => setAuthDialogMode('register')}
+                  className="px-5 py-3 rounded ctgm-btn-accent text-xs font-semibold uppercase tracking-wider cursor-pointer inline-flex items-center justify-center gap-2"
+                >
+                  <UserPlus className="w-4 h-4" /> Register for Free
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthDialogMode('signin')}
+                  className="px-5 py-3 rounded border text-xs font-semibold uppercase tracking-wider cursor-pointer inline-flex items-center justify-center gap-2 hover:opacity-85"
+                  style={{ borderColor: 'var(--ctgm-border)' }}
+                >
+                  <LogIn className="w-4 h-4" /> Login to Your Account
+                </button>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* 2. Vision & Mission */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14 border-b" style={{ borderColor: 'var(--ctgm-border)' }}>

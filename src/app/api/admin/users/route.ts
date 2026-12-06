@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
-import { RESTRICTED_TEMPORARY_PERMISSIONS, ROLE_LABELS } from '@/lib/permissions';
+import {
+  DESIGNATED_SUPER_ADMIN_EMAIL,
+  RESTRICTED_TEMPORARY_PERMISSIONS,
+  ROLE_LABELS,
+  isAdminRole,
+  isManagerRole,
+  isSuperAdminAccount,
+  isSuperAdminRole,
+} from '@/lib/permissions';
 import { sendMinistryNotification } from '@/lib/push';
 import type { RoleName } from '@/lib/types';
 
@@ -44,12 +52,17 @@ export async function GET() {
       previous_custom_permissions: string[] | null;
       role_temp_start_at: string | null;
       role_temp_expires_at: string | null;
+      neon_auth_user_id: string | null;
+      email_verified: boolean;
+      is_protected: boolean;
       created_at: string;
     }>(
       `select id, full_name, email, avatar_url, role, department, position_title,
               custom_permissions, notifications_enabled, is_active,
               last_login_at, coalesce(login_count, 0) as login_count,
               previous_role, previous_custom_permissions, role_temp_start_at, role_temp_expires_at,
+              neon_auth_user_id, coalesce(email_verified, false) as email_verified,
+              coalesce(is_protected, false) as is_protected,
               created_at
        from public.user_profiles
        order by created_at desc`
@@ -107,8 +120,10 @@ export async function PATCH(request: Request) {
     previous_custom_permissions: string[] | null;
     role_temp_expires_at: string | null;
     is_active: boolean;
+    is_protected: boolean;
   }>(
-    `select id, full_name, email, role, custom_permissions, previous_role, previous_custom_permissions, role_temp_expires_at, is_active
+    `select id, full_name, email, role, custom_permissions, previous_role, previous_custom_permissions,
+            role_temp_expires_at, is_active, coalesce(is_protected, false) as is_protected
      from public.user_profiles where id = $1`,
     [userId]
   );
@@ -117,24 +132,76 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Member profile not found.' }, { status: 404 });
   }
 
-  // Protect Super Administrator and prevent self-lockout
-  if (target.role === 'super_administrator' && auth.profile.role !== 'super_administrator') {
+  const actorIsSuperAdmin = isSuperAdminAccount(auth.profile);
+  const actorIsManagerOnly = isManagerRole(auth.profile.role) || auth.profile.id === 'manager-quick-pin';
+  const targetIsDesignatedOwner = target.email.trim().toLowerCase() === DESIGNATED_SUPER_ADMIN_EMAIL;
+  const targetIsSuperAdmin = isSuperAdminRole(target.role) || targetIsDesignatedOwner || target.is_protected;
+
+  // 1. Absolute protection for the permanent designated Super Administrator account
+  if (targetIsDesignatedOwner) {
     return NextResponse.json(
-      { error: 'Primary Super Administrator accounts cannot be modified by another account.' },
+      { error: 'The designated permanent Super Administrator account cannot be demoted, suspended, or modified.' },
       { status: 403 }
     );
   }
+
+  // 2. Non-Super Admins (Administrators, Managers, Quick PIN) may never modify any Super Administrator
+  if (targetIsSuperAdmin && !actorIsSuperAdmin) {
+    return NextResponse.json(
+      { error: 'Administrators and Managers cannot modify, suspend, or demote a Super Administrator account.' },
+      { status: 403 }
+    );
+  }
+
+  // 3. Self-lockout guard
   if (userId === auth.profile.id && (body.is_active === false || (body.role && body.role !== target.role))) {
     return NextResponse.json(
-      { error: 'For safety, you cannot demote or deactivate your own signed-in manager account.' },
+      { error: 'For safety, you cannot demote or deactivate your own signed-in account.' },
       { status: 400 }
     );
   }
-  if (body.role === 'super_administrator' && auth.profile.role !== 'super_administrator') {
-    return NextResponse.json(
-      { error: 'Only a Super Administrator can assign the Super Administrator role.' },
-      { status: 403 }
-    );
+
+  // 4. Only a verified Super Administrator may appoint or remove super_admin, administrator, or permanent manager
+  if (body.role !== undefined) {
+    if (isSuperAdminRole(body.role)) {
+      if (!actorIsSuperAdmin) {
+        return NextResponse.json(
+          { error: 'Only an active Super Administrator may appoint another Super Administrator.' },
+          { status: 403 }
+        );
+      }
+      if (body.confirmSuperAdminAppointment !== true) {
+        return NextResponse.json(
+          { error: 'Appointing a Super Administrator requires explicit confirmation.' },
+          { status: 400 }
+        );
+      }
+    }
+
+    if ((body.role === 'administrator' || body.role === 'manager') && !actorIsSuperAdmin) {
+      return NextResponse.json(
+        { error: 'Only the Super Administrator may appoint Administrators or Managers.' },
+        { status: 403 }
+      );
+    }
+  }
+
+  // 5. Managers cannot modify existing Administrators or appoint permanent high-privilege roles
+  if (actorIsManagerOnly) {
+    if (isAdminRole(target.role) || target.role === 'manager') {
+      return NextResponse.json(
+        { error: 'Managers cannot modify Administrators, Managers, or Super Administrators.' },
+        { status: 403 }
+      );
+    }
+    if (body.role !== undefined && body.isTemporary !== true && body.action !== 'restore_role' && body.action !== 'revoke_temp') {
+      if (body.role !== 'viewer') {
+        return NextResponse.json(
+          { error: 'Managers may only assign approved temporary leadership roles or restore members to Viewer.' },
+          { status: 403 }
+        );
+      }
+    }
   }
 
   const actorUuid = getActorUuid(auth.profile);
@@ -191,7 +258,7 @@ export async function PATCH(request: Request) {
 
   const isTemporary = body.isTemporary === true;
   if (isTemporary) {
-    if (body.role === 'super_administrator') {
+    if (isSuperAdminRole(body.role)) {
       return NextResponse.json(
         { error: 'Super Administrator cannot be assigned temporarily.' },
         { status: 400 }

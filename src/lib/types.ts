@@ -1,6 +1,8 @@
 export type RoleName =
+  | 'super_admin'
   | 'super_administrator'
   | 'administrator'
+  | 'manager'
   | 'general_secretary'
   | 'treasurer'
   | 'pastor_minister'
@@ -56,6 +58,9 @@ export interface UserProfile {
   previous_custom_permissions?: string[] | null;
   role_temp_start_at?: string | null;
   role_temp_expires_at?: string | null;
+  neon_auth_user_id?: string | null;
+  email_verified?: boolean;
+  is_protected?: boolean;
   created_at: string;
 }
 

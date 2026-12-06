@@ -1,12 +1,19 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { AuthDialog } from '@/components/AuthDialog';
-import { ROLE_LABELS, isFinanceOfficer, isLeadershipRole } from '@/lib/permissions';
+import {
+  ROLE_LABELS,
+  hasPermission,
+  isAdminRole,
+  isFinanceOfficer,
+  isLeadershipRole,
+  isSuperAdminAccount,
+} from '@/lib/permissions';
 import { StudioOrgAndSecurity } from '@/components/studio/StudioOrgAndTheme';
 import { StudioEventsAttendanceScriptures } from '@/components/studio/StudioEventsAndAttendance';
 import { StudioFinanceMpesaImpact } from '@/components/studio/StudioFinanceAndMpesa';
@@ -15,8 +22,10 @@ import { StudioExcelImport } from '@/components/studio/StudioExcelImport';
 import { StudioMinutes } from '@/components/studio/StudioMinutes';
 import { StudioMediaManager } from '@/components/studio/StudioMediaManager';
 import { StudioNotifications } from '@/components/studio/StudioNotifications';
+import { StudioSuperAdmin } from '@/components/studio/StudioSuperAdmin';
 
 type StudioTab =
+  | 'super_admin'
   | 'org'
   | 'scriptures'
   | 'events'
@@ -36,25 +45,33 @@ type StudioTab =
   | 'reports'
   | 'import';
 
-const STUDIO_NAV: Array<{ id: StudioTab; label: string; financeOnly?: boolean }> = [
-  { id: 'org', label: '1. Organization, Logo & Contact' },
-  { id: 'scriptures', label: '2. Daily Scriptures' },
-  { id: 'events', label: '3. Events & Posters' },
-  { id: 'attendance', label: '4. Daily Attendance Lists' },
+const STUDIO_NAV: Array<{
+  id: StudioTab;
+  label: string;
+  financeOnly?: boolean;
+  superAdminOnly?: boolean;
+  adminOnly?: boolean;
+  permission?: string;
+}> = [
+  { id: 'super_admin', label: '0. Super Administrator Console', superAdminOnly: true },
+  { id: 'org', label: '1. Organization, Logo & Contact', permission: 'org.manage' },
+  { id: 'scriptures', label: '2. Daily Scriptures', permission: 'scriptures.manage' },
+  { id: 'events', label: '3. Events & Posters', permission: 'events.manage' },
+  { id: 'attendance', label: '4. Daily Attendance Lists', permission: 'attendance.manage' },
   { id: 'finance', label: '5. Financial Records', financeOnly: true },
   { id: 'mpesa', label: '6. M-Pesa Settings & Verification', financeOnly: true },
-  { id: 'impact', label: '7. Souls Saved & Baptisms' },
-  { id: 'leaders', label: '8. Leadership Directory' },
-  { id: 'minutes', label: "9. Leaders' Minutes & Records" },
-  { id: 'projects', label: '10. Projects' },
-  { id: 'media', label: '11. Sermons, Albums & Gallery' },
-  { id: 'moderation', label: '12. Updates, Prayers & Comments' },
-  { id: 'theme', label: '13. Theme Studio' },
-  { id: 'users', label: '14. Members, Roles & Audit Logs' },
-  { id: 'security', label: '15. Authorization Code & Quick PIN' },
-  { id: 'reports', label: '16. Reports & Analytics' },
-  { id: 'import', label: '17. Excel Sheet Import' },
-  { id: 'notifications', label: '18. Mobile Push Alerts' },
+  { id: 'impact', label: '7. Souls Saved & Baptisms', permission: 'impact.manage' },
+  { id: 'leaders', label: '8. Leadership Directory', permission: 'leaders.manage' },
+  { id: 'minutes', label: "9. Leaders' Minutes & Records", permission: 'minutes.manage' },
+  { id: 'projects', label: '10. Projects', permission: 'projects.manage' },
+  { id: 'media', label: '11. Sermons, Albums & Gallery', permission: 'media.manage' },
+  { id: 'moderation', label: '12. Updates, Prayers & Comments', permission: 'updates.manage' },
+  { id: 'theme', label: '13. Theme Studio', permission: 'theme.manage' },
+  { id: 'users', label: '14. Members, Roles & Audit Logs', permission: 'users.manage' },
+  { id: 'security', label: '15. Authorization Code & Quick PIN', adminOnly: true },
+  { id: 'reports', label: '16. Reports & Analytics', permission: 'reports.export' },
+  { id: 'import', label: '17. Excel Sheet Import', permission: 'org.manage' },
+  { id: 'notifications', label: '18. Mobile Push Alerts', permission: 'updates.manage' },
 ];
 
 export default function StudioPage() {
@@ -65,6 +82,32 @@ export default function StudioPage() {
   const [pinError, setPinError] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+
+  const isSuperAdmin = isSuperAdminAccount(user);
+  const didInitTabRef = useRef(false);
+  const visibleNav = useMemo(
+    () =>
+      STUDIO_NAV.filter((item) => {
+        if (item.superAdminOnly) return isSuperAdmin;
+        if (item.financeOnly) return isFinanceOfficer(user?.role);
+        if (item.adminOnly) return isAdminRole(user?.role) && user?.id !== 'manager-quick-pin';
+        if (item.permission) return hasPermission(user, item.permission);
+        return true;
+      }),
+    [isSuperAdmin, user]
+  );
+
+  useEffect(() => {
+    if (!user || visibleNav.length === 0) return;
+    if (!didInitTabRef.current) {
+      didInitTabRef.current = true;
+      setTab(isSuperAdmin ? 'super_admin' : visibleNav[0].id);
+      return;
+    }
+    if (!visibleNav.some((item) => item.id === tab)) {
+      setTab(visibleNav[0].id);
+    }
+  }, [user, isSuperAdmin, visibleNav, tab]);
 
   const notify = (msg: string) => {
     setStatusMsg(msg);
@@ -204,7 +247,7 @@ export default function StudioPage() {
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <aside className="lg:col-span-3 ctgm-surface border rounded p-3 h-fit space-y-1">
-                {STUDIO_NAV.filter((item) => !item.financeOnly || isFinanceOfficer(user?.role)).map((item) => (
+                {visibleNav.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -219,6 +262,12 @@ export default function StudioPage() {
               </aside>
 
               <section className="lg:col-span-9 min-w-0">
+                {tab === 'super_admin' && isSuperAdminAccount(user) && (
+                  <StudioSuperAdmin
+                    onSaved={notify}
+                    onNavigateTab={(nextTab) => setTab(nextTab)}
+                  />
+                )}
                 {(tab === 'org' || tab === 'theme' || tab === 'security') && (
                   <StudioOrgAndSecurity section={tab} onSaved={notify} />
                 )}
