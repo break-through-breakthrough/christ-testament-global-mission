@@ -14,6 +14,7 @@ import { StudioMinistryModeration } from '@/components/studio/StudioMinistryAndM
 import { StudioExcelImport } from '@/components/studio/StudioExcelImport';
 import { StudioMinutes } from '@/components/studio/StudioMinutes';
 import { StudioMediaManager } from '@/components/studio/StudioMediaManager';
+import { StudioNotifications } from '@/components/studio/StudioNotifications';
 
 type StudioTab =
   | 'org'
@@ -28,6 +29,7 @@ type StudioTab =
   | 'projects'
   | 'media'
   | 'moderation'
+  | 'notifications'
   | 'theme'
   | 'users'
   | 'security'
@@ -48,10 +50,11 @@ const STUDIO_NAV: Array<{ id: StudioTab; label: string; financeOnly?: boolean }>
   { id: 'media', label: '11. Sermons, Albums & Gallery' },
   { id: 'moderation', label: '12. Updates, Prayers & Comments' },
   { id: 'theme', label: '13. Theme Studio' },
-  { id: 'users', label: '14. Users & Audit Logs' },
+  { id: 'users', label: '14. Members, Roles & Audit Logs' },
   { id: 'security', label: '15. Authorization Code & Quick PIN' },
   { id: 'reports', label: '16. Reports & Analytics' },
   { id: 'import', label: '17. Excel Sheet Import' },
+  { id: 'notifications', label: '18. Mobile Push Alerts' },
 ];
 
 export default function StudioPage() {
@@ -234,6 +237,7 @@ export default function StudioPage() {
                 {tab === 'minutes' && <StudioMinutes onSaved={notify} />}
                 {tab === 'media' && <StudioMediaManager onSaved={notify} />}
                 {tab === 'import' && <StudioExcelImport onSaved={notify} />}
+                {tab === 'notifications' && <StudioNotifications onSaved={notify} />}
               </section>
             </div>
           </div>

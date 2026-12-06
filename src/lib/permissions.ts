@@ -77,15 +77,47 @@ export function isFinanceOfficer(role?: RoleName | string | null): boolean {
   return role === 'super_administrator' || role === 'administrator' || role === 'treasurer';
 }
 
+export const RESTRICTED_TEMPORARY_PERMISSIONS = new Set<string>([
+  'finance.manage',
+  'mpesa.manage',
+  'projects.finance',
+  'minutes.manage',
+  'users.manage',
+  'security.manage',
+]);
+
+export function hasTemporaryRole(profile: UserProfile | null | undefined): boolean {
+  return Boolean(profile?.role_temp_expires_at);
+}
+
+export function isTemporaryRoleExpired(profile: UserProfile | null | undefined): boolean {
+  if (!profile?.role_temp_expires_at) return false;
+  const ts = new Date(profile.role_temp_expires_at).getTime();
+  return Number.isFinite(ts) && ts <= Date.now();
+}
+
 export function canRectifyExisting(profile: UserProfile | null | undefined): boolean {
   if (!profile || !profile.is_active) return false;
+  if (isTemporaryRoleExpired(profile)) return false;
   if (profile.role === 'super_administrator' || profile.role === 'administrator') return true;
   return (profile.custom_permissions || []).includes('records.rectify');
 }
 
 export function hasPermission(profile: UserProfile | null | undefined, permission: string): boolean {
   if (!profile || !profile.is_active) return false;
-  const rolePerms = DEFAULT_ROLE_PERMISSIONS[profile.role] || [];
-  const all = new Set([...rolePerms, ...(profile.custom_permissions || [])]);
+  if (hasTemporaryRole(profile) && RESTRICTED_TEMPORARY_PERMISSIONS.has(permission)) {
+    return false;
+  }
+  const effectiveRole: RoleName = isTemporaryRoleExpired(profile)
+    ? profile.previous_role || 'viewer'
+    : profile.role;
+  const effectiveCustom = isTemporaryRoleExpired(profile)
+    ? profile.previous_custom_permissions || []
+    : profile.custom_permissions || [];
+  const rolePerms = DEFAULT_ROLE_PERMISSIONS[effectiveRole] || [];
+  const all = new Set([...rolePerms, ...effectiveCustom]);
+  if (hasTemporaryRole(profile) && RESTRICTED_TEMPORARY_PERMISSIONS.has(permission)) {
+    return false;
+  }
   return all.has('*') || all.has(permission);
 }

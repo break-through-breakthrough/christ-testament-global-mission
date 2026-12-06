@@ -482,3 +482,45 @@ from (values
   ('Joyline Chepkoech', 'Discipline & Order Officer', 24, 'Fellowship Care', 'Encourages godly conduct and unity.', 'Helps maintain fellowship harmony.')
 ) as v(full_name, official_position, hierarchy_rank, department, biography, responsibilities)
 where not exists (select 1 from public.leaders);
+
+-- Requirements 13, 14 & 15: Persistent login stats, temporary roles, and mobile Web Push notifications
+alter table public.user_profiles add column if not exists last_login_at timestamptz;
+alter table public.user_profiles add column if not exists login_count integer not null default 0;
+alter table public.user_profiles add column if not exists previous_role text;
+alter table public.user_profiles add column if not exists previous_custom_permissions jsonb;
+alter table public.user_profiles add column if not exists role_temp_start_at timestamptz;
+alter table public.user_profiles add column if not exists role_temp_expires_at timestamptz;
+alter table public.user_profiles add column if not exists notification_preferences jsonb not null default '{"messages":true,"announcements":true,"devotions":true,"sermons":true,"events":true,"prayer_reminders":true,"leadership_notices":true}'::jsonb;
+
+alter table public.security_settings add column if not exists vapid_public_key text;
+alter table public.security_settings add column if not exists vapid_private_key text;
+
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.user_profiles(id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  user_agent text,
+  preferences jsonb not null default '{"messages":true,"announcements":true,"devotions":true,"sermons":true,"events":true,"prayer_reminders":true,"leadership_notices":true}'::jsonb,
+  is_active boolean not null default true,
+  last_used_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  body text not null,
+  category text not null default 'announcements',
+  target_url text not null default '/',
+  audience text not null default 'all',
+  recipient_user_id uuid references public.user_profiles(id) on delete cascade,
+  sender_id uuid,
+  sender_name text,
+  dedupe_key text,
+  delivered_count integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists idx_notifications_dedupe_key on public.notifications (dedupe_key) where dedupe_key is not null;

@@ -47,6 +47,7 @@ export async function GET() {
       comments: [],
       attendance: [],
       impactSummary: { soulsSaved: 0, baptisms: 0, totalAttendance: 0, records: [] },
+      memberStats: { totalMembers: 0, loggedInMembers: 0 },
     });
   }
 
@@ -70,6 +71,7 @@ export async function GET() {
       impactRowsRaw,
       collectionRows,
       expenditureRows,
+      memberStatsRow,
     ] = await Promise.all([
       dbQueryOne<OrganizationSettings & Record<string, unknown>>(
         `select * from public.organization_settings where id = 1`
@@ -130,6 +132,12 @@ export async function GET() {
             `select project_id, amount_kes from public.financial_expenditures`
           )
         : Promise.resolve([]),
+      dbQueryOne<{ total_members: string; logged_in_members: string }>(
+        `select count(*)::text as total_members,
+                count(*) filter (where last_login_at is not null)::text as logged_in_members
+         from public.user_profiles
+         where is_active = true`
+      ),
     ]);
 
     const rawOrg = rawOrgRow || DEFAULT_ORGANIZATION_PLACEHOLDER;
@@ -223,6 +231,10 @@ export async function GET() {
         baptisms,
         totalAttendance: attendanceRows.filter((a) => a.status === 'Present').length,
         records: impactRows,
+      },
+      memberStats: {
+        totalMembers: Number(memberStatsRow?.total_members || 0),
+        loggedInMembers: Number(memberStatsRow?.logged_in_members || 0),
       },
     });
   } catch (err) {

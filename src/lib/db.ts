@@ -63,6 +63,13 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.user_profiles add column if not exists password_hash text`,
   `alter table public.user_profiles alter column id set default gen_random_uuid()`,
   `alter table public.user_profiles drop constraint if exists user_profiles_id_fkey`,
+  `alter table public.user_profiles add column if not exists last_login_at timestamptz`,
+  `alter table public.user_profiles add column if not exists login_count integer not null default 0`,
+  `alter table public.user_profiles add column if not exists previous_role text`,
+  `alter table public.user_profiles add column if not exists previous_custom_permissions jsonb`,
+  `alter table public.user_profiles add column if not exists role_temp_start_at timestamptz`,
+  `alter table public.user_profiles add column if not exists role_temp_expires_at timestamptz`,
+  `alter table public.user_profiles add column if not exists notification_preferences jsonb not null default '{"messages":true,"announcements":true,"devotions":true,"sermons":true,"events":true,"prayer_reminders":true,"leadership_notices":true}'::jsonb`,
   `create unique index if not exists idx_user_profiles_lower_email on public.user_profiles (lower(email))`,
   `create table if not exists public.role_permissions (
     role text primary key,
@@ -87,6 +94,8 @@ const BOOTSTRAP_STATEMENTS: string[] = [
     updated_at timestamptz not null default now()
   )`,
   `alter table public.security_settings add column if not exists manager_pin_hash text`,
+  `alter table public.security_settings add column if not exists vapid_public_key text`,
+  `alter table public.security_settings add column if not exists vapid_private_key text`,
   `create table if not exists public.audit_logs (
     id uuid primary key default gen_random_uuid(),
     actor_id uuid,
@@ -411,6 +420,33 @@ const BOOTSTRAP_STATEMENTS: string[] = [
     message text not null,
     created_at timestamptz not null default now()
   )`,
+  `create table if not exists public.push_subscriptions (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid references public.user_profiles(id) on delete cascade,
+    endpoint text not null unique,
+    p256dh text not null,
+    auth text not null,
+    user_agent text,
+    preferences jsonb not null default '{"messages":true,"announcements":true,"devotions":true,"sermons":true,"events":true,"prayer_reminders":true,"leadership_notices":true}'::jsonb,
+    is_active boolean not null default true,
+    last_used_at timestamptz not null default now(),
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.notifications (
+    id uuid primary key default gen_random_uuid(),
+    title text not null,
+    body text not null,
+    category text not null default 'announcements',
+    target_url text not null default '/',
+    audience text not null default 'all',
+    recipient_user_id uuid references public.user_profiles(id) on delete cascade,
+    sender_id uuid,
+    sender_name text,
+    dedupe_key text,
+    delivered_count integer not null default 0,
+    created_at timestamptz not null default now()
+  )`,
+  `create unique index if not exists idx_notifications_dedupe_key on public.notifications (dedupe_key) where dedupe_key is not null`,
   `insert into public.leaders (full_name, official_position, hierarchy_rank, department, biography, responsibilities, approved_public_contact)
    select v.full_name, v.official_position, v.hierarchy_rank, v.department, v.biography, v.responsibilities, v.approved_public_contact
    from (values
@@ -451,7 +487,11 @@ export async function ensureDbSchema(): Promise<void> {
         `select (
           exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'is_published')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'is_published')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'last_login_at')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'security_settings' and column_name = 'vapid_public_key')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'leadership_minutes')
+          and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'push_subscriptions')
+          and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'notifications')
           and exists(select 1 from public.role_permissions where role = 'administrator' and permissions ? 'impact.manage' and permissions ? 'mpesa.manage')
           and exists(select 1 from public.leaders)
         ) as exists`

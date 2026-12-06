@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Plus, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
-import { ROLE_LABELS, hasPermission, canRectifyExisting } from '@/lib/permissions';
+import { hasPermission, canRectifyExisting } from '@/lib/permissions';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
-import type { AuditLogItem, RoleName, UserProfile } from '@/lib/types';
+import { StudioUsersManager } from './StudioUsersManager';
 
 export function StudioMinistryModeration({
   section,
@@ -71,21 +71,6 @@ export function StudioMinistryModeration({
     publish_at: new Date().toISOString().slice(0, 16),
     author_name: user?.full_name || '',
   });
-
-  // Users & Audit Logs
-  const [usersList, setUsersList] = useState<UserProfile[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
-
-  useEffect(() => {
-    if (section === 'users' && hasPermission(user, 'users.manage')) {
-      fetch('/api/admin/users', { cache: 'no-store' })
-        .then((r) => r.json())
-        .then((d) => {
-          setUsersList(d.users || []);
-          setAuditLogs(d.auditLogs || []);
-        });
-    }
-  }, [section, user]);
 
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
@@ -659,133 +644,6 @@ export function StudioMinistryModeration({
     );
   }
 
-  // USER MANAGEMENT & AUDIT LOGS
-  if (!hasPermission(user, 'users.manage')) {
-    return (
-      <div className="ctgm-surface border rounded p-6 text-xs ctgm-muted">
-        User role management and audit logs are restricted to Super Administrators and Administrators.
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6 text-xs">
-      <div className="ctgm-surface border rounded p-6 space-y-3">
-        <div>
-          <h2 className="font-serif-editorial text-2xl font-semibold">User Management & Role Permissions</h2>
-          <p className="ctgm-muted text-[11px] mt-1">
-            By default, leaders can key in new records without altering existing data. Enable &ldquo;Can Rectify&rdquo; only for leaders permitted to edit or delete existing website records.
-          </p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="border-b ctgm-muted" style={{ borderColor: 'var(--ctgm-border)' }}>
-                <th className="py-2 pr-3">Name</th>
-                <th className="py-2 pr-3">Email</th>
-                <th className="py-2 pr-3">Role</th>
-                <th className="py-2 pr-3">Can Rectify (Edit/Delete)</th>
-                <th className="py-2 pr-3">Active</th>
-              </tr>
-            </thead>
-            <tbody>
-              {usersList.map((u) => {
-                const isManagerRole = u.role === 'super_administrator' || u.role === 'administrator';
-                const hasRectify = isManagerRole || (u.custom_permissions || []).includes('records.rectify');
-                return (
-                <tr key={u.id} className="border-b last:border-0" style={{ borderColor: 'var(--ctgm-border)' }}>
-                  <td className="py-2 pr-3 font-semibold">{u.full_name}</td>
-                  <td className="py-2 pr-3">{u.email}</td>
-                  <td className="py-2 pr-3">
-                    <select
-                      value={u.role}
-                      onChange={async (e) => {
-                        const newRole = e.target.value as RoleName;
-                        const res = await fetch('/api/admin/users', {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ userId: u.id, role: newRole }),
-                        });
-                        if (res.ok) {
-                          setUsersList((prev) => prev.map((row) => (row.id === u.id ? { ...row, role: newRole } : row)));
-                          onSaved('User role updated & audited.');
-                        } else {
-                          await reportError(res, 'Could not update role.');
-                        }
-                      }}
-                      className="px-2 py-1 rounded border ctgm-surface"
-                    >
-                      {(Object.keys(ROLE_LABELS) as RoleName[]).map((r) => (
-                        <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-2 pr-3">
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        disabled={isManagerRole}
-                        checked={hasRectify}
-                        onChange={async (e) => {
-                          const current = u.custom_permissions || [];
-                          const next = e.target.checked
-                            ? Array.from(new Set([...current, 'records.rectify']))
-                            : current.filter((p) => p !== 'records.rectify');
-                          const res = await fetch('/api/admin/users', {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ userId: u.id, custom_permissions: next }),
-                          });
-                          if (res.ok) {
-                            setUsersList((prev) => prev.map((row) => (row.id === u.id ? { ...row, custom_permissions: next } : row)));
-                            onSaved(`Rectify permission ${e.target.checked ? 'granted' : 'revoked'} for ${u.full_name}.`);
-                          } else {
-                            await reportError(res, 'Could not update rectify permission.');
-                          }
-                        }}
-                      />
-                      <span className="text-[11px]">{isManagerRole ? 'Full Manager' : hasRectify ? 'Permitted' : 'Add-Only'}</span>
-                    </label>
-                  </td>
-                  <td className="py-2 pr-3">
-                    <input
-                      type="checkbox"
-                      checked={u.is_active}
-                      onChange={async (e) => {
-                        const checked = e.target.checked;
-                        const res = await fetch('/api/admin/users', {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ userId: u.id, is_active: checked }),
-                        });
-                        if (res.ok) {
-                          setUsersList((prev) => prev.map((row) => (row.id === u.id ? { ...row, is_active: checked } : row)));
-                          onSaved('User status updated.');
-                        } else {
-                          await reportError(res, 'Could not update status.');
-                        }
-                      }}
-                    />
-                  </td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div className="ctgm-surface border rounded p-6 space-y-3">
-        <h3 className="font-serif-editorial text-xl font-semibold">Administrative Audit Logs ({auditLogs.length})</h3>
-        <div className="divide-y max-h-72 overflow-y-auto font-mono-data" style={{ borderColor: 'var(--ctgm-border)' }}>
-          {auditLogs.map((log) => (
-            <div key={log.id} className="py-2 flex flex-wrap justify-between gap-2">
-              <span>{log.action} · {log.actor_email || 'System'} ({log.actor_role || 'system'})</span>
-              <span className="ctgm-muted">{new Date(log.created_at).toLocaleString()}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
+  // USER MANAGEMENT, LOGIN STATISTICS & AUDIT LOGS
+  return <StudioUsersManager onSaved={onSaved} />;
 }

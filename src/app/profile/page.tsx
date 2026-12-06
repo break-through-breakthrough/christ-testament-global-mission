@@ -8,6 +8,7 @@ import { usePortal } from '@/components/PortalContext';
 import { ROLE_LABELS } from '@/lib/permissions';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import { AuthDialog } from '@/components/AuthDialog';
+import { PushNotificationsPanel } from '@/components/PushNotificationsPanel';
 
 export default function ProfileNotesPage() {
   const { user, notes, refresh, signOut, dbConfigured } = usePortal();
@@ -199,6 +200,8 @@ export default function ProfileNotesPage() {
                   Sign Out
                 </button>
               </div>
+
+              <PushNotificationsPanel />
             </div>
 
             {/* Private My Notes Column */}

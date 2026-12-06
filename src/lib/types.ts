@@ -8,6 +8,36 @@ export type RoleName =
   | 'authorized_editor'
   | 'viewer';
 
+export type NotificationCategory =
+  | 'messages'
+  | 'announcements'
+  | 'devotions'
+  | 'sermons'
+  | 'events'
+  | 'prayer_reminders'
+  | 'leadership_notices'
+  | 'role_change';
+
+export interface NotificationPreferences {
+  messages: boolean;
+  announcements: boolean;
+  devotions: boolean;
+  sermons: boolean;
+  events: boolean;
+  prayer_reminders: boolean;
+  leadership_notices: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  messages: true,
+  announcements: true,
+  devotions: true,
+  sermons: true,
+  events: true,
+  prayer_reminders: true,
+  leadership_notices: true,
+};
+
 export interface UserProfile {
   id: string;
   full_name: string;
@@ -18,7 +48,31 @@ export interface UserProfile {
   position_title?: string | null;
   custom_permissions: string[];
   notifications_enabled: boolean;
+  notification_preferences?: Partial<NotificationPreferences> | null;
   is_active: boolean;
+  last_login_at?: string | null;
+  login_count?: number;
+  previous_role?: RoleName | null;
+  previous_custom_permissions?: string[] | null;
+  role_temp_start_at?: string | null;
+  role_temp_expires_at?: string | null;
+  created_at: string;
+}
+
+export interface MemberStats {
+  totalMembers: number;
+  loggedInMembers: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  category: NotificationCategory;
+  target_url: string;
+  audience: string;
+  recipient_user_id?: string | null;
+  sender_name?: string | null;
   created_at: string;
 }
 

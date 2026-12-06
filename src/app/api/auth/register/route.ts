@@ -165,6 +165,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unable to save member profile in Neon.' }, { status: 500 });
     }
 
+    await dbQuery(
+      `update public.user_profiles
+       set last_login_at = now(),
+           login_count = greatest(coalesce(login_count, 0), 1),
+           updated_at = now()
+       where id = $1`,
+      [userRow.id]
+    );
+
     await writeAuditLog({
       actor: {
         id: userRow.id,
@@ -182,7 +191,8 @@ export async function POST(request: Request) {
       details: { role: finalRole, department },
     });
 
-    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const thirtyDaysSec = 30 * 24 * 60 * 60;
+    const expiresAt = Date.now() + thirtyDaysSec * 1000;
     const token = signSessionToken(userRow.id, expiresAt);
 
     const response = NextResponse.json({
@@ -195,7 +205,7 @@ export async function POST(request: Request) {
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',
       path: '/',
-      maxAge: 7 * 24 * 60 * 60,
+      maxAge: thirtyDaysSec,
     });
     return response;
   } catch (err) {

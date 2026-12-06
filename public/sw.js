@@ -51,7 +51,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/api/auth') ||
     url.pathname.startsWith('/api/attendance') ||
     url.pathname.startsWith('/api/finance') ||
-    url.pathname.startsWith('/api/mpesa')
+    url.pathname.startsWith('/api/mpesa') ||
+    url.pathname.startsWith('/api/notifications')
   ) {
     return;
   }
@@ -101,4 +102,63 @@ self.addEventListener('fetch', (event) => {
       })
     );
   }
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Christ Testament Global Mission',
+    body: 'New ministry update available.',
+    url: '/',
+    tag: 'ctgm-notification',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = {
+        ...payload,
+        ...parsed,
+      };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: payload.icon || '/icon-192.png',
+      badge: payload.badge || '/icon-192.png',
+      tag: payload.tag || 'ctgm-notification',
+      renotify: false,
+      data: {
+        url: payload.url || '/',
+      },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
+      for (const client of clientsList) {
+        if ('focus' in client) {
+          client.focus();
+          if ('navigate' in client) {
+            return client.navigate(targetUrl);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
 });

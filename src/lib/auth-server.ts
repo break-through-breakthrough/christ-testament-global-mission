@@ -155,12 +155,53 @@ export async function getSessionUserProfile(): Promise<UserProfile | null> {
       if (verified?.userId) {
         const profile = await dbQueryOne<UserProfile & Record<string, unknown>>(
           `select id, full_name, email, avatar_url, role, department, position_title,
-                  custom_permissions, notifications_enabled, is_active, created_at
+                  custom_permissions, notifications_enabled, notification_preferences, is_active,
+                  last_login_at, login_count, previous_role, previous_custom_permissions,
+                  role_temp_start_at, role_temp_expires_at, created_at
            from public.user_profiles
            where id = $1 and is_active = true`,
           [verified.userId]
         );
-        if (profile) return profile;
+        if (profile) {
+          if (profile.role_temp_expires_at) {
+            const expMs = new Date(profile.role_temp_expires_at).getTime();
+            if (Number.isFinite(expMs) && expMs <= Date.now()) {
+              const restoreRole = profile.previous_role || 'viewer';
+              const restoreCustom = Array.isArray(profile.previous_custom_permissions)
+                ? profile.previous_custom_permissions
+                : [];
+              await dbQuery(
+                `update public.user_profiles
+                 set role = $1,
+                     custom_permissions = $2::jsonb,
+                     previous_role = null,
+                     previous_custom_permissions = null,
+                     role_temp_start_at = null,
+                     role_temp_expires_at = null,
+                     updated_at = now()
+                 where id = $3`,
+                [restoreRole, JSON.stringify(restoreCustom), profile.id]
+              );
+              await dbQuery(
+                `insert into public.audit_logs (actor_id, actor_email, actor_role, action, target_table, target_id, details)
+                 values ($1, $2, 'system', 'TEMPORARY_ROLE_AUTO_EXPIRED', 'user_profiles', $3, $4::jsonb)`,
+                [
+                  profile.id,
+                  profile.email,
+                  profile.id,
+                  JSON.stringify({ expiredRole: profile.role, restoredRole: restoreRole }),
+                ]
+              );
+              profile.role = restoreRole;
+              profile.custom_permissions = restoreCustom;
+              profile.previous_role = null;
+              profile.previous_custom_permissions = null;
+              profile.role_temp_start_at = null;
+              profile.role_temp_expires_at = null;
+            }
+          }
+          return profile;
+        }
       }
     } catch {
       // fall through to Quick PIN check

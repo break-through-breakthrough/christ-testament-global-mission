@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
 import { canRectifyExisting } from '@/lib/permissions';
+import { sendMinistryNotification } from '@/lib/push';
 
 const RESOURCE_PERMISSIONS: Record<string, string> = {
   organization_settings: 'org.manage',
@@ -230,6 +231,45 @@ export async function POST(request: Request) {
       targetTable: table,
       targetId: String(item?.id || ''),
     });
+
+    const itemId = String(item?.id || '');
+    if (itemId && body.skipPush !== true) {
+      if (table === 'updates' && item?.status === 'published') {
+        const isPrayer = String(item.category || '').toLowerCase().includes('prayer');
+        await sendMinistryNotification({
+          title: String(item.title || 'Ministry Announcement'),
+          body: String(item.body || '').slice(0, 180),
+          category: isPrayer ? 'prayer_reminders' : 'announcements',
+          targetUrl: '/events',
+          audience: 'all',
+          senderId: actorUuid,
+          senderName: auth.profile.full_name,
+          dedupeKey: `update-${itemId}`,
+        }).catch(() => undefined);
+      } else if (table === 'events' && item?.status !== 'draft') {
+        await sendMinistryNotification({
+          title: `Upcoming Event: ${String(item?.title || 'CTGM Gathering')}`,
+          body: `${item?.event_date || ''} · ${item?.venue || 'CTGM Mission'}. ${String(item?.description || '').slice(0, 140)}`,
+          category: 'events',
+          targetUrl: '/events',
+          audience: 'all',
+          senderId: actorUuid,
+          senderName: auth.profile.full_name,
+          dedupeKey: `event-${itemId}`,
+        }).catch(() => undefined);
+      } else if (table === 'sermons') {
+        await sendMinistryNotification({
+          title: `New Sermon: ${String(item?.title || 'Word & Teaching')}`,
+          body: `${item?.preacher || 'CTGM Ministry'} · ${item?.bible_reference || item?.sermon_date || ''}`,
+          category: 'sermons',
+          targetUrl: '/sermons',
+          audience: 'all',
+          senderId: actorUuid,
+          senderName: auth.profile.full_name,
+          dedupeKey: `sermon-${itemId}`,
+        }).catch(() => undefined);
+      }
+    }
 
     return NextResponse.json({ item }, { status: 201 });
   } catch (err) {

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getDailyPlanForDate, getNairobiToday } from '@/lib/daily-cycle';
+import { sendMinistryNotification } from '@/lib/push';
 
 export async function GET(request: Request) {
   const cronSecret = process.env.CRON_SECRET;
@@ -89,6 +90,16 @@ export async function GET(request: Request) {
     );
     updatePosted = true;
   }
+
+  await sendMinistryNotification({
+    title: `Morning Devotion: ${sc.bible_book} ${sc.chapter_verse}`,
+    body: `"${sc.scripture_text.slice(0, 130)}..." — ${sr.title} (${sr.preacher})`,
+    category: 'devotions',
+    targetUrl: '/scriptures',
+    audience: 'all',
+    senderName: 'CTGM Morning Devotional',
+    dedupeKey: `morning-word-${today}`,
+  }).catch(() => undefined);
 
   return NextResponse.json({
     ok: true,

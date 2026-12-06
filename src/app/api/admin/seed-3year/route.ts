@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
 import { generateThreeYearSchedule, getDailyPlanForDate, getNairobiToday } from '@/lib/daily-cycle';
+import { sendMinistryNotification } from '@/lib/push';
 
 export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
@@ -97,6 +98,17 @@ export async function POST(request: Request) {
         ]
       );
     }
+
+    await sendMinistryNotification({
+      title: `Morning Devotion: ${sc.bible_book} ${sc.chapter_verse}`,
+      body: `"${sc.scripture_text.slice(0, 130)}..." — ${sr.title} (${sr.preacher})`,
+      category: 'devotions',
+      targetUrl: '/scriptures',
+      audience: 'all',
+      senderId: actorUuid,
+      senderName: auth.profile.full_name,
+      dedupeKey: `morning-word-${today}`,
+    }).catch(() => undefined);
 
     await writeAuditLog({
       actor: auth.profile,

@@ -105,7 +105,17 @@ export async function POST(request: Request) {
       }
     }
 
-    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    await dbQuery(
+      `update public.user_profiles
+       set last_login_at = now(),
+           login_count = coalesce(login_count, 0) + 1,
+           updated_at = now()
+       where id = $1`,
+      [user.id]
+    );
+
+    const thirtyDaysSec = 30 * 24 * 60 * 60;
+    const expiresAt = Date.now() + thirtyDaysSec * 1000;
     const token = signSessionToken(user.id, expiresAt);
 
     await writeAuditLog({
@@ -130,7 +140,7 @@ export async function POST(request: Request) {
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',
       path: '/',
-      maxAge: 7 * 24 * 60 * 60,
+      maxAge: thirtyDaysSec,
     });
     return response;
   } catch (err) {

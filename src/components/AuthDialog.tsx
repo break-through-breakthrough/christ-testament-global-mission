@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { usePortal } from './PortalContext';
 import { MinistryLogo } from './MinistryLogo';
@@ -29,6 +29,15 @@ export function AuthDialog({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setMode(defaultMode);
+      setPortalGroup('members');
+      setError('');
+      setNotice('');
+    }
+  }, [open, defaultMode]);
 
   if (!open) return null;
 
@@ -251,6 +260,11 @@ export function AuthDialog({
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-3.5">
+                {portalGroup === 'members' && mode === 'register' && (
+                  <div className="p-2.5 rounded border text-xs ctgm-surface-alt" style={{ borderColor: 'var(--ctgm-border)' }}>
+                    <strong>100% Free Membership:</strong> Registration is completely free with no subscription fees or hidden charges.
+                  </div>
+                )}
                 {mode === 'register' && (
                   <div>
                     <label className="block text-xs font-medium mb-1">Full Name</label>

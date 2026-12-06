@@ -9,6 +9,7 @@ import type {
   LeaderItem,
   MediaAlbumItem,
   MediaGalleryItem,
+  MemberStats,
   MinistryImpactRecord,
   OrganizationSettings,
   PrayerRequestItem,
@@ -54,6 +55,7 @@ export interface PortalState {
     totalAttendance: number;
     records: MinistryImpactRecord[];
   };
+  memberStats: MemberStats;
   notes: UserNoteItem[];
   refresh: () => Promise<void>;
   applyThemePreview: (theme: ThemeConfig) => void;
@@ -107,6 +109,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     totalAttendance: 0,
     records: [],
   });
+  const [memberStats, setMemberStats] = useState<MemberStats>({ totalMembers: 0, loggedInMembers: 0 });
   const [notes, setNotes] = useState<UserNoteItem[]>([]);
 
   const refresh = useCallback(async () => {
@@ -135,6 +138,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       setComments(data.comments || []);
       setAttendance(data.attendance || []);
       if (data.impactSummary) setImpactSummary(data.impactSummary);
+      if (data.memberStats) setMemberStats(data.memberStats);
 
       if (data.user) {
         const notesRes = await fetch('/api/public/engage', { cache: 'no-store' });
@@ -180,6 +184,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         comments,
         attendance,
         impactSummary,
+        memberStats,
         notes,
         refresh,
         applyThemePreview: applyThemeCss,
