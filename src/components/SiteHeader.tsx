@@ -21,7 +21,7 @@ const NAV_LINKS = [
 
 export function SiteHeader() {
   const pathname = usePathname();
-  const { organization, user, dbConfigured } = usePortal();
+  const { organization, user } = usePortal();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
 
@@ -41,12 +41,6 @@ export function SiteHeader() {
 
   return (
     <>
-      {!dbConfigured && (
-        <div className="bg-amber-950 text-amber-100 text-xs px-4 py-2 text-center border-b border-amber-800 no-print">
-          <strong>Setup Notice:</strong> Connect <strong>Neon</strong> (<code className="font-mono-data">DATABASE_URL</code>) and <strong>Cloudinary</strong> in your Vercel Environment Variables (or <code className="font-mono-data">.env.local</code>) and redeploy to enable live persistence and photo uploads.
-        </div>
-      )}
-
       <header
         className="sticky top-0 z-40 border-b border-white/10 text-white safe-top no-print"
         style={{ backgroundColor: 'var(--ctgm-nav)' }}
