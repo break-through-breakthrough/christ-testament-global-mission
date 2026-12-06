@@ -205,8 +205,19 @@ export interface SermonItem {
   category: string;
 }
 
+export interface MediaAlbumItem {
+  id: string;
+  title: string;
+  description?: string | null;
+  album_date: string;
+  category: string;
+  cover_url?: string | null;
+  is_published: boolean;
+}
+
 export interface MediaGalleryItem {
   id: string;
+  album_id?: string | null;
   title: string;
   category: string;
   media_type: 'image' | 'video';
@@ -214,6 +225,24 @@ export interface MediaGalleryItem {
   platform?: string | null;
   caption?: string | null;
   media_date: string;
+  is_published: boolean;
+}
+
+export interface LeadershipMinuteItem {
+  id: string;
+  meeting_title: string;
+  meeting_date: string;
+  venue?: string | null;
+  chairperson?: string | null;
+  secretary?: string | null;
+  attendees?: string | null;
+  agenda?: string | null;
+  discussions: string;
+  resolutions?: string | null;
+  action_points?: string | null;
+  next_meeting_date?: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface UpdatePost {

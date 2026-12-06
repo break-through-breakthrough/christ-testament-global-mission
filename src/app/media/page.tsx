@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Search, ExternalLink, X, BookmarkPlus } from 'lucide-react';
+import { Search, ExternalLink, X, BookmarkPlus, FolderOpen, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
@@ -11,10 +11,8 @@ const MEDIA_CATEGORIES = [
   'All',
   'Conferences',
   'Evangelism',
-  'Worship',
   'Baptisms',
   'Prayer meetings',
-  'Projects',
   'Church activities',
 ];
 
@@ -34,12 +32,13 @@ function getYouTubeEmbedUrl(url: string): string | null {
 }
 
 export default function MediaPage() {
-  const { sermons, media, updates, organization, user } = usePortal();
+  const { sermons, mediaAlbums, media, updates, organization, user } = usePortal();
   const [tab, setTab] = useState<'sermons' | 'photos' | 'videos' | 'updates'>('sermons');
   const [sermonSearch, setSermonSearch] = useState('');
   const [sermonCat, setSermonCat] = useState('All');
   const [photoCat, setPhotoCat] = useState('All');
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [openAlbumId, setOpenAlbumId] = useState<string | null>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [noteNotice, setNoteNotice] = useState('');
 
   const sermonCategories = useMemo(
@@ -58,9 +57,22 @@ export default function MediaPage() {
     return matchCat && matchQ;
   });
 
-  const photos = media.filter(
-    (m) => m.media_type === 'image' && (photoCat === 'All' || m.category === photoCat)
+  const publishedAlbums = mediaAlbums.filter(
+    (a) => a.is_published && (photoCat === 'All' || a.category === photoCat)
   );
+  const publishedAlbumIds = new Set(publishedAlbums.map((a) => a.id));
+
+  const publishedPhotos = media.filter(
+    (m) =>
+      m.media_type === 'image' &&
+      m.is_published === true &&
+      (!m.album_id || publishedAlbumIds.has(m.album_id))
+  );
+
+  const activeAlbum = publishedAlbums.find((a) => a.id === openAlbumId) || null;
+  const photos = activeAlbum
+    ? publishedPhotos.filter((p) => p.album_id === activeAlbum.id)
+    : publishedPhotos.filter((p) => (photoCat === 'All' || p.category === photoCat));
   const videos = media.filter((m) => m.media_type === 'video');
 
   const saveSermonToNotes = async (s: (typeof sermons)[number]) => {
@@ -225,46 +237,134 @@ export default function MediaPage() {
           </section>
         )}
 
-        {/* PHOTO GALLERY */}
+        {/* PHOTO GALLERY (PUBLISHED ALBUMS & PHOTOS ONLY) */}
         {tab === 'photos' && (
-          <section className="space-y-5">
-            <div className="flex flex-wrap gap-1.5">
-              {MEDIA_CATEGORIES.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setPhotoCat(c)}
-                  className={`px-3 py-1.5 rounded border text-xs font-semibold cursor-pointer ${
-                    photoCat === c ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
-                  }`}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
+          <section className="space-y-6">
+            {!activeAlbum ? (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  {MEDIA_CATEGORIES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setPhotoCat(c)}
+                      className={`px-3 py-1.5 rounded border text-xs font-semibold cursor-pointer ${
+                        photoCat === c ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
 
-            {photos.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                {photos.map((p) => (
-                  <div
-                    key={p.id}
-                    onClick={() => setLightboxUrl(p.media_url)}
-                    className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
-                  >
-                    <img src={p.media_url} alt={p.title} className="w-full h-56 object-cover" />
-                    <div className="p-4 space-y-1">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ctgm-secondary)' }}>
-                        {p.category} · {p.media_date}
-                      </div>
-                      <div className="font-semibold text-sm">{p.title}</div>
-                      {p.caption && <p className="text-xs ctgm-muted">{p.caption}</p>}
+                {publishedAlbums.length > 0 && (
+                  <div className="space-y-3">
+                    <h2 className="font-serif-editorial text-2xl font-semibold">Photo Albums &amp; Collections</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                      {publishedAlbums.map((alb) => {
+                        const albPhotos = publishedPhotos.filter((p) => p.album_id === alb.id);
+                        const cover = alb.cover_url || albPhotos[0]?.media_url;
+                        return (
+                          <button
+                            key={alb.id}
+                            type="button"
+                            onClick={() => setOpenAlbumId(alb.id)}
+                            className="text-left ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
+                          >
+                            {cover ? (
+                              <img src={cover} alt={alb.title} className="w-full h-52 object-cover" />
+                            ) : (
+                              <div className="w-full h-52 ctgm-surface-alt flex items-center justify-center ctgm-muted text-xs">
+                                <FolderOpen className="w-6 h-6 mr-2" /> Photo Album
+                              </div>
+                            )}
+                            <div className="p-4 space-y-1">
+                              <div className="flex justify-between items-center text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ctgm-secondary)' }}>
+                                <span>{alb.category} · {alb.album_date}</span>
+                                <span className="font-mono-data">{albPhotos.length} photos</span>
+                              </div>
+                              <div className="font-serif-editorial text-xl font-semibold">{alb.title}</div>
+                              {alb.description && <p className="text-xs ctgm-muted line-clamp-2">{alb.description}</p>}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                ))}
-              </div>
+                )}
+
+                {photos.filter((p) => !p.album_id).length > 0 || publishedAlbums.length === 0 ? (
+                  <div className="space-y-3">
+                    {publishedAlbums.length > 0 && (
+                      <h2 className="font-serif-editorial text-xl font-semibold">Additional Gallery Photos</h2>
+                    )}
+                    {(publishedAlbums.length > 0 ? photos.filter((p) => !p.album_id) : photos).length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                        {(publishedAlbums.length > 0 ? photos.filter((p) => !p.album_id) : photos).map((p, idx) => (
+                          <div
+                            key={p.id}
+                            onClick={() => setLightboxIdx(idx)}
+                            className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
+                          >
+                            <img src={p.media_url} alt={p.title} className="w-full h-56 object-cover" />
+                            <div className="p-4 space-y-1">
+                              <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ctgm-secondary)' }}>
+                                {p.category} · {p.media_date}
+                              </div>
+                              <div className="font-semibold text-sm">{p.title}</div>
+                              {p.caption && <p className="text-xs ctgm-muted">{p.caption}</p>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
+                        No published photographs in this category yet.
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </>
             ) : (
-              <div className="ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
-                No photographs in this category yet.
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--ctgm-border)' }}>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setOpenAlbumId(null)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline cursor-pointer mb-2"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" /> Back to All Albums
+                    </button>
+                    <h2 className="font-serif-editorial text-2xl sm:text-3xl font-semibold">{activeAlbum.title}</h2>
+                    <p className="text-xs ctgm-muted mt-0.5">
+                      {activeAlbum.category} · {activeAlbum.album_date} · {photos.length} photos
+                      {activeAlbum.description ? ` — ${activeAlbum.description}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                {photos.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {photos.map((p, idx) => (
+                      <div
+                        key={p.id}
+                        onClick={() => setLightboxIdx(idx)}
+                        className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
+                      >
+                        <img src={p.media_url} alt={p.title} className="w-full h-56 object-cover" />
+                        <div className="p-4 space-y-1">
+                          <div className="font-semibold text-sm">{p.title}</div>
+                          {p.caption && <p className="text-xs ctgm-muted">{p.caption}</p>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
+                    No published photos inside this album yet.
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -335,19 +435,49 @@ export default function MediaPage() {
         )}
       </main>
 
-      {lightboxUrl && (
+      {lightboxIdx !== null && photos[lightboxIdx] && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setLightboxIdx(null)}
         >
           <button
             type="button"
-            onClick={() => setLightboxUrl(null)}
+            onClick={() => setLightboxIdx(null)}
             className="absolute top-4 right-4 p-2 rounded-full bg-black/60 text-white cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
-          <img src={lightboxUrl} alt="Gallery preview" className="max-h-[85vh] max-w-full rounded" />
+          {photos.length > 1 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightboxIdx((lightboxIdx - 1 + photos.length) % photos.length);
+              }}
+              className="absolute left-3 p-2 rounded-full bg-black/60 text-white cursor-pointer"
+            >
+              <ChevronLeft className="w-6 h-6" />
+            </button>
+          )}
+          <div className="max-w-4xl max-h-[90vh] flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
+            <img src={photos[lightboxIdx].media_url} alt={photos[lightboxIdx].title} className="max-h-[80vh] max-w-full rounded" />
+            <div className="text-white text-xs text-center">
+              <strong>{photos[lightboxIdx].title}</strong>
+              {photos[lightboxIdx].caption ? ` — ${photos[lightboxIdx].caption}` : ''}
+            </div>
+          </div>
+          {photos.length > 1 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightboxIdx((lightboxIdx + 1) % photos.length);
+              }}
+              className="absolute right-3 p-2 rounded-full bg-black/60 text-white cursor-pointer"
+            >
+              <ChevronRight className="w-6 h-6" />
+            </button>
+          )}
         </div>
       )}
 

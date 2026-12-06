@@ -7,6 +7,7 @@ import type {
   CommentItem,
   EventItem,
   LeaderItem,
+  MediaAlbumItem,
   MediaGalleryItem,
   MinistryImpactRecord,
   OrganizationSettings,
@@ -41,6 +42,7 @@ export interface PortalState {
   worshipSongs: Array<{ id: string; title: string; musical_key?: string | null; tempo?: string | null; lead_minister?: string | null; scheduled_date?: string | null; notes?: string | null }>;
   projects: ProjectItem[];
   sermons: SermonItem[];
+  mediaAlbums: MediaAlbumItem[];
   media: MediaGalleryItem[];
   updates: UpdatePost[];
   prayerRequests: PrayerRequestItem[];
@@ -93,6 +95,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   const [worshipSongs, setWorshipSongs] = useState<PortalState['worshipSongs']>([]);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [sermons, setSermons] = useState<SermonItem[]>([]);
+  const [mediaAlbums, setMediaAlbums] = useState<MediaAlbumItem[]>([]);
   const [media, setMedia] = useState<MediaGalleryItem[]>([]);
   const [updates, setUpdates] = useState<UpdatePost[]>([]);
   const [prayerRequests, setPrayerRequests] = useState<PrayerRequestItem[]>([]);
@@ -125,6 +128,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       setWorshipSongs(data.worshipSongs || []);
       setProjects(data.projects || []);
       setSermons(data.sermons || []);
+      setMediaAlbums(data.mediaAlbums || []);
       setMedia(data.media || []);
       setUpdates(data.updates || []);
       setPrayerRequests(data.prayerRequests || []);
@@ -169,6 +173,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         worshipSongs,
         projects,
         sermons,
+        mediaAlbums,
         media,
         updates,
         prayerRequests,

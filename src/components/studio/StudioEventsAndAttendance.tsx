@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Upload, Trash2, Download, Printer } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { hasPermission, canRectifyExisting } from '@/lib/permissions';
+import { getNairobiToday } from '@/lib/daily-cycle';
 import { exportAttendanceExcel, exportAttendancePdf } from '@/lib/reports';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import type { AttendanceRecord, EventItem } from '@/lib/types';
@@ -50,9 +51,27 @@ export function StudioEventsAttendanceScriptures({
   const [evForm, setEvForm] = useState(emptyEvent);
   const [editingEvId, setEditingEvId] = useState<string | null>(null);
 
-  // Attendance state (Full Editor View including Private Phone Numbers)
+  // Attendance state (Per-Day Independent Lists + Mission Filtering)
+  const todayStr = getNairobiToday();
+  const yesterdayStr = (() => {
+    const [y, m, d] = todayStr.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+  })();
+
   const [attRecords, setAttRecords] = useState<AttendanceRecord[]>([]);
-  const [attFilters, setAttFilters] = useState({ date: '', month: '', year: '', church: '', eventId: '', q: '' });
+  const [dailyGroups, setDailyGroups] = useState<
+    Array<{ attendance_date: string; meeting_title: string; total_count: number; present_count: number }>
+  >([]);
+  const [missions, setMissions] = useState<string[]>([]);
+  const [attFilters, setAttFilters] = useState({
+    date: todayStr,
+    meeting: '',
+    month: '',
+    year: '',
+    church: '',
+    eventId: '',
+    q: '',
+  });
   const [attForm, setAttForm] = useState({
     participant_name: '',
     church_name: '',
@@ -60,7 +79,7 @@ export function StudioEventsAttendanceScriptures({
     phone_number: '',
     event_id: '',
     meeting_title: '',
-    attendance_date: new Date().toISOString().slice(0, 10),
+    attendance_date: todayStr,
     status: 'Present' as AttendanceRecord['status'],
     category: 'Member' as AttendanceRecord['category'],
     remarks: '',
@@ -73,14 +92,18 @@ export function StudioEventsAttendanceScriptures({
     });
     const res = await fetch(`/api/attendance?${params.toString()}`, { cache: 'no-store' });
     const data = await res.json();
-    if (res.ok) setAttRecords(data.records || []);
+    if (res.ok) {
+      setAttRecords(data.records || []);
+      if (Array.isArray(data.dailyGroups)) setDailyGroups(data.dailyGroups);
+      if (Array.isArray(data.missions)) setMissions(data.missions);
+    }
   };
 
   useEffect(() => {
     if (section === 'attendance') {
       loadAttendance();
     }
-  }, [section, attFilters.date, attFilters.month, attFilters.year, attFilters.church, attFilters.eventId, attFilters.q]);
+  }, [section, attFilters.date, attFilters.meeting, attFilters.month, attFilters.year, attFilters.church, attFilters.eventId, attFilters.q]);
 
   if (section === 'scriptures') {
     const runThreeYearAction = async (action: 'seed_3year' | 'repost_today') => {
@@ -452,10 +475,13 @@ export function StudioEventsAttendanceScriptures({
           if (!res.ok) {
             onSaved(`Error: ${data.error || 'Could not add attendance record.'}`);
           } else {
+            const savedDate = attForm.attendance_date;
+            const savedMeeting = attForm.meeting_title;
             setAttForm({ ...attForm, participant_name: '', phone_number: '', remarks: '' });
+            setAttFilters((prev) => ({ ...prev, date: savedDate, month: '', year: '' }));
             await loadAttendance();
             await refresh();
-            onSaved('Attendance record saved.');
+            onSaved(`Attendance recorded into ${savedDate} — ${savedMeeting} list.`);
           }
         }}
         className="ctgm-surface border rounded p-6 space-y-3 text-xs"
@@ -491,7 +517,13 @@ export function StudioEventsAttendanceScriptures({
       <div className="ctgm-surface border rounded p-6 space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-serif-editorial text-xl font-semibold">Attendance Register ({attRecords.length})</h3>
+            <h3 className="font-serif-editorial text-xl font-semibold">
+              Daily Attendance Lists —{' '}
+              {attFilters.date
+                ? `${attFilters.date}${attFilters.date === todayStr ? ' (Today)' : ''}`
+                : 'All Dates'}{' '}
+              {attFilters.meeting ? `· ${attFilters.meeting}` : ''} ({attRecords.length})
+            </h3>
             {!canRectify && (
               <p className="ctgm-muted text-[11px] mt-0.5">
                 Add-Only Mode: Only Manager or permitted leaders can edit or delete existing attendance records.
@@ -505,6 +537,8 @@ export function StudioEventsAttendanceScriptures({
                 exportAttendancePdf({
                   org: organization,
                   records: attRecords,
+                  dateLabel: attFilters.date || 'All Dates',
+                  churchName: attFilters.meeting || attFilters.church || 'All Missions & Churches',
                   includePhones: canSeePhones,
                   printableSignSheet: false,
                 })
@@ -523,12 +557,82 @@ export function StudioEventsAttendanceScriptures({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+        {/* Independent Daily Lists & Mission Folder Switcher */}
+        <div className="ctgm-surface-alt border rounded p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">Select a Day &amp; Mission Attendance List:</span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAttFilters({ ...attFilters, date: todayStr, month: '', year: '' })}
+                className={`px-2.5 py-1 rounded border font-semibold cursor-pointer ${
+                  attFilters.date === todayStr ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+                }`}
+              >
+                Today ({todayStr})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAttFilters({ ...attFilters, date: yesterdayStr, month: '', year: '' })}
+                className={`px-2.5 py-1 rounded border font-semibold cursor-pointer ${
+                  attFilters.date === yesterdayStr ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+                }`}
+              >
+                Yesterday ({yesterdayStr})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAttFilters({ ...attFilters, date: '', meeting: '', month: '', year: '' })}
+                className={`px-2.5 py-1 rounded border font-semibold cursor-pointer ${
+                  !attFilters.date && !attFilters.meeting ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+                }`}
+              >
+                All Previous Lists
+              </button>
+            </div>
+          </div>
+
+          {dailyGroups.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pt-1">
+              {dailyGroups.map((g, i) => {
+                const isSelected = attFilters.date === g.attendance_date && attFilters.meeting === g.meeting_title;
+                return (
+                  <button
+                    key={`${g.attendance_date}-${g.meeting_title}-${i}`}
+                    type="button"
+                    onClick={() =>
+                      setAttFilters({
+                        ...attFilters,
+                        date: g.attendance_date,
+                        meeting: g.meeting_title,
+                        month: '',
+                        year: '',
+                      })
+                    }
+                    className={`px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                      isSelected ? 'ctgm-btn-accent border-transparent font-semibold' : 'ctgm-surface'
+                    }`}
+                  >
+                    <span className="font-mono-data">{g.attendance_date}</span> — {g.meeting_title} ({g.present_count}/{g.total_count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
           <input type="text" placeholder="Search name/church..." value={attFilters.q} onChange={(e) => setAttFilters({ ...attFilters, q: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface" />
+          <select value={attFilters.meeting} onChange={(e) => setAttFilters({ ...attFilters, meeting: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface">
+            <option value="">All Missions / Events</option>
+            {missions.map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
           <input type="text" placeholder="Filter church..." value={attFilters.church} onChange={(e) => setAttFilters({ ...attFilters, church: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface" />
           <input type="date" value={attFilters.date} onChange={(e) => setAttFilters({ ...attFilters, date: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface font-mono-data" />
-          <input type="month" value={attFilters.month} onChange={(e) => setAttFilters({ ...attFilters, month: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface font-mono-data" />
-          <input type="number" placeholder="Year (2026)" value={attFilters.year} onChange={(e) => setAttFilters({ ...attFilters, year: e.target.value })} className="px-3 py-1.5 rounded border ctgm-surface font-mono-data" />
+          <input type="month" value={attFilters.month} onChange={(e) => setAttFilters({ ...attFilters, month: e.target.value, date: '' })} className="px-3 py-1.5 rounded border ctgm-surface font-mono-data" />
+          <input type="number" placeholder="Year (2026)" value={attFilters.year} onChange={(e) => setAttFilters({ ...attFilters, year: e.target.value, date: '' })} className="px-3 py-1.5 rounded border ctgm-surface font-mono-data" />
         </div>
 
         <div className="overflow-x-auto">

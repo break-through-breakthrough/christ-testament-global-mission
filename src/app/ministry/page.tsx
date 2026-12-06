@@ -6,28 +6,35 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
+import { isFinanceOfficer } from '@/lib/permissions';
 import { exportAttendanceExcel, exportAttendancePdf } from '@/lib/reports';
 
 export default function MinistryPage() {
   const {
+    user,
     organization,
     leaders,
-    departments,
-    worshipMembers,
-    worshipSongs,
     projects,
     attendance,
     impactSummary,
   } = usePortal();
 
-  const [tab, setTab] = useState<'leaders' | 'worship' | 'projects' | 'attendance' | 'impact'>('leaders');
+  const canSeeFinance = isFinanceOfficer(user?.role);
+  const [tab, setTab] = useState<'leaders' | 'projects' | 'attendance' | 'impact'>('leaders');
   const [attSearch, setAttSearch] = useState('');
   const [attDate, setAttDate] = useState('');
+  const [attMission, setAttMission] = useState('');
   const [attChurch, setAttChurch] = useState('');
+
+  const missionNames = useMemo(
+    () => Array.from(new Set(attendance.map((r) => r.meeting_title).filter(Boolean))),
+    [attendance]
+  );
 
   const filteredAttendance = useMemo(() => {
     return attendance.filter((r) => {
       if (attDate && r.attendance_date !== attDate) return false;
+      if (attMission && r.meeting_title !== attMission) return false;
       if (attChurch && !r.church_name.toLowerCase().includes(attChurch.toLowerCase())) return false;
       const q = attSearch.trim().toLowerCase();
       if (!q) return true;
@@ -37,9 +44,7 @@ export default function MinistryPage() {
         r.meeting_title.toLowerCase().includes(q)
       );
     });
-  }, [attendance, attSearch, attDate, attChurch]);
-
-  const worshipDept = departments.find((d) => d.name.toLowerCase().includes('praise')) || null;
+  }, [attendance, attSearch, attDate, attMission, attChurch]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -51,16 +56,15 @@ export default function MinistryPage() {
             Organization & Stewardship
           </div>
           <h1 className="font-serif-editorial text-3xl sm:text-4xl font-semibold mt-1">
-            Ministry Directory, Departments, Projects & Attendance
+            Ministry Leadership, Attendance &amp; Impact
           </h1>
         </div>
 
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
           {[
             { id: 'leaders', label: 'Leadership Hierarchy' },
-            { id: 'worship', label: 'Praise & Worship Dept' },
             { id: 'projects', label: 'Ministry Projects' },
-            { id: 'attendance', label: 'Attendance Register' },
+            { id: 'attendance', label: 'Daily Attendance Register' },
             { id: 'impact', label: 'Missions & Impact' },
           ].map((t) => (
             <button
@@ -126,71 +130,7 @@ export default function MinistryPage() {
           </section>
         )}
 
-        {/* 2. PRAISE & WORSHIP DEPARTMENT */}
-        {tab === 'worship' && (
-          <section className="space-y-6">
-            <div className="ctgm-surface border rounded p-6 space-y-3">
-              <h2 className="font-serif-editorial text-2xl font-semibold">Praise & Worship Department</h2>
-              <p className="text-sm ctgm-muted">
-                {worshipDept?.description ||
-                  'Department introduction, rehearsal schedules, worship schedules, team members, and song lists are managed by the Worship Department Leader.'}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2">
-                <div className="ctgm-surface-alt border rounded p-3">
-                  <div className="font-semibold">Department Leader</div>
-                  <div className="ctgm-muted mt-0.5">{worshipDept?.leader_name || 'Configured in Leadership Studio'}</div>
-                </div>
-                <div className="ctgm-surface-alt border rounded p-3">
-                  <div className="font-semibold">Rehearsal Schedule</div>
-                  <div className="ctgm-muted mt-0.5">{worshipDept?.rehearsal_schedule || 'Configured in Leadership Studio'}</div>
-                </div>
-                <div className="ctgm-surface-alt border rounded p-3">
-                  <div className="font-semibold">Worship Schedule</div>
-                  <div className="ctgm-muted mt-0.5">{worshipDept?.worship_schedule || 'Configured in Leadership Studio'}</div>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="ctgm-surface border rounded p-6 space-y-3">
-                <h3 className="font-serif-editorial text-xl font-semibold">Team Members ({worshipMembers.length})</h3>
-                {worshipMembers.length > 0 ? (
-                  <ul className="divide-y text-xs" style={{ borderColor: 'var(--ctgm-border)' }}>
-                    {worshipMembers.map((m) => (
-                      <li key={m.id} className="py-2.5 flex justify-between">
-                        <span className="font-semibold">{m.full_name}</span>
-                        <span className="ctgm-muted">{m.role_instrument} {m.voice_section ? `· ${m.voice_section}` : ''}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs ctgm-muted">No team members added yet.</p>
-                )}
-              </div>
-
-              <div className="ctgm-surface border rounded p-6 space-y-3">
-                <h3 className="font-serif-editorial text-xl font-semibold">Worship Song List ({worshipSongs.length})</h3>
-                {worshipSongs.length > 0 ? (
-                  <ul className="divide-y text-xs" style={{ borderColor: 'var(--ctgm-border)' }}>
-                    {worshipSongs.map((s) => (
-                      <li key={s.id} className="py-2.5 space-y-0.5">
-                        <div className="flex justify-between font-semibold">
-                          <span>{s.title}</span>
-                          <span className="font-mono-data ctgm-muted">{s.musical_key} {s.tempo}</span>
-                        </div>
-                        <div className="ctgm-muted">{s.lead_minister} {s.notes ? `· ${s.notes}` : ''}</div>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs ctgm-muted">No worship songs scheduled yet.</p>
-                )}
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* 3. MINISTRY PROJECTS */}
+        {/* 2. MINISTRY PROJECTS (Public overview; financials restricted to Finance Leaders) */}
         {tab === 'projects' && (
           <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {projects.length > 0 ? (
@@ -203,7 +143,7 @@ export default function MinistryPage() {
                   <div key={p.id} className="ctgm-surface border rounded p-6 space-y-4">
                     <div className="flex justify-between items-start gap-2">
                       <div>
-                        <div className="text-xs ctgm-muted">{p.location || 'Ministry Project'} · Leader: {p.project_leader || 'TBA'}</div>
+                        <div className="text-xs ctgm-muted">{p.location || 'Ministry Project'} · Coordinator: {p.project_leader || 'TBA'}</div>
                         <h2 className="font-serif-editorial text-2xl font-semibold">{p.name}</h2>
                       </div>
                       <span className="text-xs px-2.5 py-1 rounded border ctgm-surface-alt uppercase font-semibold">
@@ -211,27 +151,49 @@ export default function MinistryPage() {
                       </span>
                     </div>
                     {p.description && <p className="text-xs ctgm-muted leading-relaxed">{p.description}</p>}
-                    {p.objectives && <p className="text-xs"><strong>Objectives:</strong> {p.objectives}</p>}
+                    {p.objectives && <p className="text-xs"><strong>Objectives &amp; Purpose:</strong> {p.objectives}</p>}
+                    {Array.isArray(p.photos) && p.photos.length > 0 && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {p.photos.slice(0, 4).map((photoUrl, idx) => (
+                          <img key={idx} src={photoUrl} alt={`${p.name} progress`} className="w-full h-32 object-cover rounded border" />
+                        ))}
+                      </div>
+                    )}
+                    {Array.isArray(p.progress_reports) && p.progress_reports.length > 0 && (
+                      <div className="ctgm-surface-alt border rounded p-3 space-y-1 text-xs">
+                        <div className="font-semibold">Progress Updates</div>
+                        {p.progress_reports.slice(0, 3).map((rep, idx) => (
+                          <div key={idx} className="ctgm-muted">
+                            <span className="font-mono-data">{rep.date}:</span> {rep.summary}
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
-                    <div className="space-y-2 text-xs">
-                      <div className="flex justify-between font-mono-data">
-                        <span>Raised: {formatKES(raised)} ({pct}%)</span>
-                        <span>Budget: {formatKES(budget)}</span>
+                    {canSeeFinance && (
+                      <div className="space-y-2 text-xs pt-2 border-t" style={{ borderColor: 'var(--ctgm-border)' }}>
+                        <div className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
+                          Leaders-Only Financial Summary
+                        </div>
+                        <div className="flex justify-between font-mono-data">
+                          <span>Raised: {formatKES(raised)} ({pct}%)</span>
+                          <span>Budget: {formatKES(budget)}</span>
+                        </div>
+                        <div className="w-full h-2 rounded ctgm-surface-alt overflow-hidden">
+                          <div className="h-full" style={{ width: `${pct}%`, backgroundColor: 'var(--ctgm-accent)' }} />
+                        </div>
+                        <div className="flex justify-between font-mono-data ctgm-muted">
+                          <span>Expenditure: {formatKES(spent)}</span>
+                          <span>Balance: {formatKES(raised - spent)}</span>
+                        </div>
                       </div>
-                      <div className="w-full h-2 rounded ctgm-surface-alt overflow-hidden">
-                        <div className="h-full" style={{ width: `${pct}%`, backgroundColor: 'var(--ctgm-accent)' }} />
-                      </div>
-                      <div className="flex justify-between font-mono-data ctgm-muted">
-                        <span>Expenditure: {formatKES(spent)}</span>
-                        <span>Balance: {formatKES(raised - spent)}</span>
-                      </div>
-                    </div>
+                    )}
                   </div>
                 );
               })
             ) : (
               <div className="md:col-span-2 ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
-                No ministry projects created yet. Administrators can publish projects in Leadership Studio.
+                No ministry projects published yet.
               </div>
             )}
           </section>
@@ -275,17 +237,27 @@ export default function MinistryPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 ctgm-muted" />
                   <input
                     type="text"
                     value={attSearch}
                     onChange={(e) => setAttSearch(e.target.value)}
-                    placeholder="Search participant or meeting..."
+                    placeholder="Search participant..."
                     className="w-full pl-8 pr-3 py-2 rounded border ctgm-surface text-xs"
                   />
                 </div>
+                <select
+                  value={attMission}
+                  onChange={(e) => setAttMission(e.target.value)}
+                  className="px-3 py-2 rounded border ctgm-surface text-xs"
+                >
+                  <option value="">All Missions / Meetings</option>
+                  {missionNames.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   value={attChurch}

@@ -61,6 +61,9 @@ const BOOTSTRAP_STATEMENTS: string[] = [
     updated_at timestamptz not null default now()
   )`,
   `alter table public.user_profiles add column if not exists password_hash text`,
+  `alter table public.user_profiles alter column id set default gen_random_uuid()`,
+  `alter table public.user_profiles drop constraint if exists user_profiles_id_fkey`,
+  `create unique index if not exists idx_user_profiles_lower_email on public.user_profiles (lower(email))`,
   `create table if not exists public.role_permissions (
     role text primary key,
     permissions jsonb not null default '[]'::jsonb,
@@ -68,14 +71,14 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   )`,
   `insert into public.role_permissions (role, permissions, description) values
     ('super_administrator', '["*"]', 'Full platform governance, security settings, user roles, and audit logs'),
-    ('administrator', '["org.manage","events.manage","attendance.manage","attendance.view_phones","scriptures.manage","leaders.manage","departments.manage","projects.manage","sermons.manage","media.manage","updates.manage","comments.moderate","prayers.view","reports.export","theme.manage","users.manage","security.manage"]', 'Full operational and editorial management'),
-    ('general_secretary', '["events.manage","attendance.manage","attendance.view_phones","updates.manage","leaders.manage","reports.export","comments.moderate"]', 'Minutes, attendance registers, official notices, and reports'),
-    ('treasurer', '["finance.manage","mpesa.manage","projects.finance","reports.export"]', 'Collections, expenditures, M-Pesa verification, and financial reports'),
-    ('pastor_minister', '["scriptures.manage","sermons.manage","prayers.view","impact.manage","events.view","updates.manage"]', 'Word ministry, prayer care, souls saved, and baptisms'),
-    ('department_leader', '["praise_worship.manage","departments.manage","events.view","media.manage"]', 'Departmental rosters, rehearsals, worship schedules, and activities'),
-    ('authorized_editor', '["scriptures.manage","events.manage","media.manage","sermons.manage","updates.manage","comments.moderate"]', 'Approved content publishing and media updates'),
+    ('administrator', '["org.manage","events.manage","attendance.manage","attendance.view_phones","scriptures.manage","leaders.manage","projects.manage","projects.finance","finance.manage","mpesa.manage","impact.manage","minutes.manage","sermons.manage","media.manage","updates.manage","comments.moderate","prayers.view","reports.export","theme.manage","users.manage","security.manage","records.rectify"]', 'Full operational, financial, impact, M-Pesa, and editorial management'),
+    ('general_secretary', '["events.manage","attendance.manage","attendance.view_phones","updates.manage","leaders.manage","minutes.manage","reports.export","comments.moderate"]', 'Minutes, attendance registers, official notices, and reports'),
+    ('treasurer', '["finance.manage","mpesa.manage","projects.finance","minutes.manage","reports.export"]', 'Collections, expenditures, M-Pesa verification, and financial reports'),
+    ('pastor_minister', '["scriptures.manage","sermons.manage","prayers.view","impact.manage","minutes.manage","updates.manage"]', 'Word ministry, prayer care, souls saved, and baptisms'),
+    ('department_leader', '["media.manage","minutes.manage","events.manage"]', 'Activities, media albums, and leadership coordination'),
+    ('authorized_editor', '["scriptures.manage","events.manage","media.manage","sermons.manage","updates.manage","comments.moderate","minutes.manage"]', 'Approved content publishing and media updates'),
     ('viewer', '["public.view","notes.own"]', 'Standard registered member with private My Notes and profile')
-  on conflict (role) do nothing`,
+  on conflict (role) do update set permissions = excluded.permissions, description = excluded.description`,
   `create table if not exists public.security_settings (
     id integer primary key default 1 check (id = 1),
     leadership_code_hash text not null,
@@ -310,8 +313,22 @@ const BOOTSTRAP_STATEMENTS: string[] = [
     created_at timestamptz not null default now()
   )`,
   `alter table public.sermons add column if not exists created_by uuid`,
+  `create table if not exists public.media_albums (
+    id uuid primary key default gen_random_uuid(),
+    title text not null,
+    description text,
+    album_date date not null default current_date,
+    category text not null default 'Evangelism',
+    cover_url text,
+    is_published boolean not null default false,
+    created_by uuid,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
+  `alter table public.media_albums add column if not exists is_published boolean not null default false`,
   `create table if not exists public.media_gallery (
     id uuid primary key default gen_random_uuid(),
+    album_id uuid references public.media_albums(id) on delete set null,
     title text not null,
     category text not null,
     media_type text not null default 'image',
@@ -319,10 +336,30 @@ const BOOTSTRAP_STATEMENTS: string[] = [
     platform text,
     caption text,
     media_date date not null default current_date,
+    is_published boolean not null default false,
     created_by uuid,
     created_at timestamptz not null default now()
   )`,
   `alter table public.media_gallery add column if not exists created_by uuid`,
+  `alter table public.media_gallery add column if not exists album_id uuid references public.media_albums(id) on delete set null`,
+  `alter table public.media_gallery add column if not exists is_published boolean not null default false`,
+  `create table if not exists public.leadership_minutes (
+    id uuid primary key default gen_random_uuid(),
+    meeting_title text not null,
+    meeting_date date not null default current_date,
+    venue text,
+    chairperson text,
+    secretary text,
+    attendees text,
+    agenda text,
+    discussions text not null,
+    resolutions text,
+    action_points text,
+    next_meeting_date date,
+    created_by uuid,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
   `create table if not exists public.updates (
     id uuid primary key default gen_random_uuid(),
     title text not null,
@@ -382,9 +419,11 @@ export async function ensureDbSchema(): Promise<void> {
     globalThis.__ctgmSchemaReady = (async () => {
       const pool = getPool();
       const check = await pool.query<{ exists: boolean }>(
-        `select exists(
-          select 1 from information_schema.columns
-          where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'password_hash'
+        `select (
+          exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'is_published')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'is_published')
+          and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'leadership_minutes')
+          and exists(select 1 from public.role_permissions where role = 'administrator' and permissions ? 'impact.manage' and permissions ? 'mpesa.manage')
         ) as exists`
       );
       if (check.rows[0]?.exists) return;

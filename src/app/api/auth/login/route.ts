@@ -3,10 +3,30 @@ import bcrypt from 'bcryptjs';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { SESSION_COOKIE, getSessionUserProfile, signSessionToken, writeAuditLog } from '@/lib/auth-server';
 
+async function verifyWithNeonAuth(email: string, password: string): Promise<{ name?: string; id?: string } | null> {
+  const baseUrl = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/+$/, '');
+  if (!baseUrl) return null;
+  try {
+    const res = await fetch(`${baseUrl}/sign-in/email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    return {
+      name: data?.user?.name ? String(data.user.name) : undefined,
+      id: data?.user?.id ? String(data.user.id) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
-      { error: 'Neon database is not configured yet. Add DATABASE_URL to .env.local.' },
+      { error: 'Neon database is not configured yet. Add DATABASE_URL in Vercel Environment Variables.' },
       { status: 503 }
     );
   }
@@ -20,7 +40,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Email and password are required.' }, { status: 400 });
     }
 
-    const user = await dbQueryOne<{
+    let user = await dbQueryOne<{
       id: string;
       email: string;
       full_name: string;
@@ -30,21 +50,59 @@ export async function POST(request: Request) {
     }>(
       `select id, email, full_name, role, password_hash, is_active
        from public.user_profiles
-       where lower(email) = $1
+       where lower(trim(email)) = $1
        limit 1`,
       [email]
     );
 
-    if (!user || !user.password_hash) {
-      return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 });
+    if (!user) {
+      // Check Neon Auth if configured and sync profile automatically
+      const neonAuthUser = await verifyWithNeonAuth(email, password);
+      if (neonAuthUser) {
+        const hash = await bcrypt.hash(password, 12);
+        user = await dbQueryOne<{
+          id: string;
+          email: string;
+          full_name: string;
+          role: string;
+          password_hash: string | null;
+          is_active: boolean;
+        }>(
+          `insert into public.user_profiles (full_name, email, password_hash, role, position_title)
+           values ($1, $2, $3, 'viewer', 'Registered Member')
+           returning id, email, full_name, role, password_hash, is_active`,
+          [neonAuthUser.name || email.split('@')[0], email, hash]
+        );
+      }
     }
+
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Invalid email or password. If you are a new member, click Register first to create your account.' },
+        { status: 401 }
+      );
+    }
+
     if (!user.is_active) {
       return NextResponse.json({ error: 'This account has been deactivated by administration.' }, { status: 403 });
     }
 
-    const ok = await bcrypt.compare(password, user.password_hash);
-    if (!ok) {
-      return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 });
+    if (!user.password_hash) {
+      const neonAuthUser = await verifyWithNeonAuth(email, password);
+      if (neonAuthUser) {
+        const hash = await bcrypt.hash(password, 12);
+        await dbQuery(`update public.user_profiles set password_hash = $1 where id = $2`, [hash, user.id]);
+      } else {
+        return NextResponse.json(
+          { error: 'Account profile found without a local password. Click Register with this email to set your password.' },
+          { status: 401 }
+        );
+      }
+    } else {
+      const ok = await bcrypt.compare(password, user.password_hash);
+      if (!ok) {
+        return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 });
+      }
     }
 
     const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
@@ -83,7 +141,6 @@ export async function POST(request: Request) {
   }
 }
 
-// Signed-in user password update
 export async function PATCH(request: Request) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });

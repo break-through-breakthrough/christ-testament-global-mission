@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Trash2, Upload } from 'lucide-react';
+import { Plus, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { ROLE_LABELS, hasPermission, canRectifyExisting } from '@/lib/permissions';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
@@ -11,17 +11,12 @@ export function StudioMinistryModeration({
   section,
   onSaved,
 }: {
-  section: 'leaders' | 'worship' | 'projects' | 'media' | 'moderation' | 'users';
+  section: 'leaders' | 'projects' | 'moderation' | 'users';
   onSaved: (msg: string) => void;
 }) {
   const {
     leaders,
-    departments,
-    worshipMembers,
-    worshipSongs,
     projects,
-    sermons,
-    media,
     updates,
     prayerRequests,
     comments,
@@ -30,8 +25,8 @@ export function StudioMinistryModeration({
   } = usePortal();
   const canRectify = canRectifyExisting(user);
 
-  // Leaders
-  const [leaderForm, setLeaderForm] = useState({
+  // Leaders (Add, Edit & Bulk Register)
+  const emptyLeader = {
     full_name: '',
     official_position: '',
     hierarchy_rank: 1,
@@ -41,15 +36,18 @@ export function StudioMinistryModeration({
     responsibilities: '',
     ministry_experience: '',
     approved_public_contact: '',
-  });
-
-  // Departments & Worship
-  const [deptForm, setDeptForm] = useState({ name: '', leader_name: '', description: '', rehearsal_schedule: '', worship_schedule: '' });
-  const [memberForm, setMemberForm] = useState({ full_name: '', role_instrument: '', voice_section: '' });
-  const [songForm, setSongForm] = useState({ title: '', musical_key: '', tempo: '', lead_minister: '', scheduled_date: '', notes: '' });
+    is_active: true,
+  };
+  const [leaderForm, setLeaderForm] = useState(emptyLeader);
+  const [editingLeaderId, setEditingLeaderId] = useState<string | null>(null);
+  const [bulkLeaderRows, setBulkLeaderRows] = useState([
+    { full_name: '', official_position: '', department: 'General Ministry', hierarchy_rank: 10, approved_public_contact: '' },
+    { full_name: '', official_position: '', department: 'General Ministry', hierarchy_rank: 11, approved_public_contact: '' },
+  ]);
+  const [savingBulkLeaders, setSavingBulkLeaders] = useState(false);
 
   // Projects
-  const [prjForm, setPrjForm] = useState({
+  const emptyProject = {
     name: '',
     description: '',
     location: '',
@@ -58,31 +56,11 @@ export function StudioMinistryModeration({
     budget_kes: '',
     start_date: '',
     expected_completion_date: '',
+    photos: [] as string[],
     status: 'active',
-  });
-
-  // Sermons & Media
-  const [serForm, setSerForm] = useState({
-    title: '',
-    preacher: '',
-    sermon_date: new Date().toISOString().slice(0, 10),
-    bible_reference: '',
-    description: '',
-    youtube_url: '',
-    facebook_url: '',
-    audio_url: '',
-    sermon_notes: '',
-    category: 'General',
-  });
-  const [mediaForm, setMediaForm] = useState({
-    title: '',
-    category: 'Conferences',
-    media_type: 'image' as 'image' | 'video',
-    media_url: '',
-    platform: 'YouTube',
-    caption: '',
-    media_date: new Date().toISOString().slice(0, 10),
-  });
+  };
+  const [prjForm, setPrjForm] = useState(emptyProject);
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
 
   // Updates
   const [updForm, setUpdForm] = useState({
@@ -136,172 +114,276 @@ export function StudioMinistryModeration({
   };
 
   if (section === 'leaders') {
-    return (
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const res = await fetch('/api/admin/resource', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ table: 'leaders', payload: { ...leaderForm, hierarchy_rank: Number(leaderForm.hierarchy_rank) } }),
-            });
-            if (res.ok) {
-              setLeaderForm({ full_name: '', official_position: '', hierarchy_rank: 10, department: '', photo_url: '', biography: '', responsibilities: '', ministry_experience: '', approved_public_contact: '' });
-              await refresh();
-              onSaved('Leader added to hierarchy.');
-            } else {
-              await reportError(res, 'Could not add leader.');
-            }
-          }}
-          className="ctgm-surface border rounded p-6 space-y-3"
-        >
-          <h2 className="font-serif-editorial text-2xl font-semibold">Add Leader to Hierarchy</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input type="text" required placeholder="Full Name" value={leaderForm.full_name} onChange={(e) => setLeaderForm({ ...leaderForm, full_name: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-            <input type="text" required placeholder="Official Position" value={leaderForm.official_position} onChange={(e) => setLeaderForm({ ...leaderForm, official_position: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-            <input type="text" required placeholder="Department" value={leaderForm.department} onChange={(e) => setLeaderForm({ ...leaderForm, department: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-            <input type="number" min={1} placeholder="Hierarchy Rank (1 = Top)" value={leaderForm.hierarchy_rank} onChange={(e) => setLeaderForm({ ...leaderForm, hierarchy_rank: Number(e.target.value) })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />{' '}
-              {uploadingPhoto ? 'Uploading Photo...' : leaderForm.photo_url ? 'Replace Portrait' : 'Upload Portrait Photo'}
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = '';
-                  if (f) uploadTo(f, 'avatars', (url) => setLeaderForm((prev) => ({ ...prev, photo_url: url })));
-                }}
-                className="hidden"
-              />
-            </label>
-            {leaderForm.photo_url && (
-              <img src={leaderForm.photo_url} alt="Leader portrait preview" className="w-10 h-10 rounded-full object-cover border" />
-            )}
-          </div>
-          <textarea rows={2} placeholder="Biography" value={leaderForm.biography} onChange={(e) => setLeaderForm({ ...leaderForm, biography: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="text" placeholder="Responsibilities" value={leaderForm.responsibilities} onChange={(e) => setLeaderForm({ ...leaderForm, responsibilities: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="text" placeholder="Ministry Experience" value={leaderForm.ministry_experience} onChange={(e) => setLeaderForm({ ...leaderForm, ministry_experience: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="text" placeholder="Optional Approved Public Contact (Email/Office)" value={leaderForm.approved_public_contact} onChange={(e) => setLeaderForm({ ...leaderForm, approved_public_contact: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">Add Leader</button>
-        </form>
+    const saveBulkLeaders = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const valid = bulkLeaderRows.filter((r) => r.full_name.trim() && r.official_position.trim());
+      if (valid.length === 0) {
+        onSaved('Error: Enter at least one leader full name and position.');
+        return;
+      }
+      setSavingBulkLeaders(true);
+      try {
+        const res = await fetch('/api/admin/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target: 'leaders', rows: valid }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          onSaved(`Error: ${d.error || 'Bulk registration failed.'}`);
+        } else {
+          setBulkLeaderRows([
+            { full_name: '', official_position: '', department: 'General Ministry', hierarchy_rank: leaders.length + valid.length + 1, approved_public_contact: '' },
+          ]);
+          await refresh();
+          onSaved(`${d.inserted} leaders registered at once.`);
+        }
+      } finally {
+        setSavingBulkLeaders(false);
+      }
+    };
 
-        <div className="ctgm-surface border rounded p-6 space-y-2.5">
-          <h3 className="font-serif-editorial text-xl font-semibold">Leadership Hierarchy ({leaders.length})</h3>
-          {leaders.map((l) => (
-            <div key={l.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-2">
-              <div>
-                <div className="font-semibold">#{l.hierarchy_rank} · {l.full_name}</div>
-                <div className="ctgm-muted">{l.official_position} · {l.department}</div>
-              </div>
-              {canRectify && (
+    return (
+      <div className="space-y-6 text-xs">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const method = editingLeaderId ? 'PATCH' : 'POST';
+              const res = await fetch('/api/admin/resource', {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  table: 'leaders',
+                  id: editingLeaderId,
+                  payload: { ...leaderForm, hierarchy_rank: Number(leaderForm.hierarchy_rank) },
+                }),
+              });
+              if (res.ok) {
+                setLeaderForm(emptyLeader);
+                setEditingLeaderId(null);
+                await refresh();
+                onSaved(editingLeaderId ? 'Leader record updated.' : 'Leader added to hierarchy.');
+              } else {
+                await reportError(res, 'Could not save leader.');
+              }
+            }}
+            className="ctgm-surface border rounded p-6 space-y-3 h-fit"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-serif-editorial text-2xl font-semibold">
+                {editingLeaderId ? 'Edit Leader Profile' : 'Add Leader to Hierarchy'}
+              </h2>
+              {editingLeaderId && (
                 <button
                   type="button"
-                  onClick={async () => {
-                    const res = await fetch(`/api/admin/resource?table=leaders&id=${l.id}`, { method: 'DELETE' });
-                    if (res.ok) {
-                      await refresh();
-                      onSaved('Leader removed.');
-                    } else {
-                      await reportError(res, 'Could not remove leader.');
-                    }
+                  onClick={() => {
+                    setEditingLeaderId(null);
+                    setLeaderForm(emptyLeader);
                   }}
-                  className="text-red-600 cursor-pointer"
+                  className="underline cursor-pointer"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  Cancel Edit
                 </button>
               )}
             </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input type="text" required placeholder="Full Name" value={leaderForm.full_name} onChange={(e) => setLeaderForm({ ...leaderForm, full_name: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+              <input type="text" required placeholder="Official Position" value={leaderForm.official_position} onChange={(e) => setLeaderForm({ ...leaderForm, official_position: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+              <input type="text" required placeholder="Department / Ministry Group" value={leaderForm.department} onChange={(e) => setLeaderForm({ ...leaderForm, department: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+              <input type="number" min={1} placeholder="Hierarchy Rank (1 = Top)" value={leaderForm.hierarchy_rank} onChange={(e) => setLeaderForm({ ...leaderForm, hierarchy_rank: Number(e.target.value) })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />{' '}
+                {uploadingPhoto ? 'Uploading Photo...' : leaderForm.photo_url ? 'Replace Portrait Photo' : 'Upload Portrait Photo'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) uploadTo(f, 'avatars', (url) => setLeaderForm((prev) => ({ ...prev, photo_url: url })));
+                  }}
+                  className="hidden"
+                />
+              </label>
+              {leaderForm.photo_url && (
+                <img src={leaderForm.photo_url} alt="Leader portrait preview" className="w-10 h-10 rounded-full object-cover border" />
+              )}
+            </div>
+            <textarea rows={2} placeholder="Biography" value={leaderForm.biography} onChange={(e) => setLeaderForm({ ...leaderForm, biography: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <input type="text" placeholder="Responsibilities" value={leaderForm.responsibilities} onChange={(e) => setLeaderForm({ ...leaderForm, responsibilities: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <input type="text" placeholder="Ministry Experience" value={leaderForm.ministry_experience} onChange={(e) => setLeaderForm({ ...leaderForm, ministry_experience: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <input type="text" placeholder="Optional Approved Public Contact (Email/Office)" value={leaderForm.approved_public_contact} onChange={(e) => setLeaderForm({ ...leaderForm, approved_public_contact: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <button type="submit" disabled={uploadingPhoto} className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
+              {editingLeaderId ? 'Save Leader Changes' : 'Add Leader'}
+            </button>
+          </form>
 
-  if (section === 'worship') {
-    return (
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 text-xs">
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const res = await fetch('/api/admin/resource', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ table: 'departments', payload: deptForm }),
-            });
-            if (res.ok) {
-              setDeptForm({ name: '', leader_name: '', description: '', rehearsal_schedule: '', worship_schedule: '' });
-              await refresh();
-              onSaved('Department saved.');
-            } else {
-              await reportError(res, 'Could not save department.');
-            }
-          }}
-          className="ctgm-surface border rounded p-5 space-y-2.5"
-        >
-          <h3 className="font-serif-editorial text-xl font-semibold">Departments ({departments.length})</h3>
-          <input type="text" required placeholder="Department Name (e.g. Praise and Worship)" value={deptForm.name} onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="text" placeholder="Department Leader" value={deptForm.leader_name} onChange={(e) => setDeptForm({ ...deptForm, leader_name: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="text" placeholder="Rehearsal Schedule" value={deptForm.rehearsal_schedule} onChange={(e) => setDeptForm({ ...deptForm, rehearsal_schedule: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="text" placeholder="Worship Schedule" value={deptForm.worship_schedule} onChange={(e) => setDeptForm({ ...deptForm, worship_schedule: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <textarea rows={2} placeholder="Department description" value={deptForm.description} onChange={(e) => setDeptForm({ ...deptForm, description: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" className="w-full py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">Add Department</button>
-        </form>
-
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const res = await fetch('/api/admin/resource', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ table: 'praise_worship_members', payload: memberForm }),
-            });
-            if (res.ok) {
-              setMemberForm({ full_name: '', role_instrument: '', voice_section: '' });
-              await refresh();
-              onSaved('Worship team member added.');
-            } else {
-              await reportError(res, 'Could not add worship member.');
-            }
-          }}
-          className="ctgm-surface border rounded p-5 space-y-2.5"
-        >
-          <h3 className="font-serif-editorial text-xl font-semibold">Worship Members ({worshipMembers.length})</h3>
-          <input type="text" required placeholder="Member Full Name" value={memberForm.full_name} onChange={(e) => setMemberForm({ ...memberForm, full_name: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="text" required placeholder="Role / Instrument" value={memberForm.role_instrument} onChange={(e) => setMemberForm({ ...memberForm, role_instrument: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="text" placeholder="Voice Section" value={memberForm.voice_section} onChange={(e) => setMemberForm({ ...memberForm, voice_section: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" className="w-full py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">Add Member</button>
-        </form>
-
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const res = await fetch('/api/admin/resource', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ table: 'praise_worship_songs', payload: { ...songForm, scheduled_date: songForm.scheduled_date || null } }),
-            });
-            if (res.ok) {
-              setSongForm({ title: '', musical_key: '', tempo: '', lead_minister: '', scheduled_date: '', notes: '' });
-              await refresh();
-              onSaved('Song added to worship list.');
-            } else {
-              await reportError(res, 'Could not add song.');
-            }
-          }}
-          className="ctgm-surface border rounded p-5 space-y-2.5"
-        >
-          <h3 className="font-serif-editorial text-xl font-semibold">Song List ({worshipSongs.length})</h3>
-          <input type="text" required placeholder="Song Title" value={songForm.title} onChange={(e) => setSongForm({ ...songForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <div className="grid grid-cols-2 gap-2">
-            <input type="text" placeholder="Key" value={songForm.musical_key} onChange={(e) => setSongForm({ ...songForm, musical_key: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-            <input type="text" placeholder="Tempo" value={songForm.tempo} onChange={(e) => setSongForm({ ...songForm, tempo: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+          <div className="ctgm-surface border rounded p-6 space-y-2.5 max-h-[620px] overflow-y-auto">
+            <h3 className="font-serif-editorial text-xl font-semibold">Leadership Hierarchy ({leaders.length})</h3>
+            {leaders.map((l) => (
+              <div key={l.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {l.photo_url ? (
+                    <img src={l.photo_url} alt={l.full_name} className="w-10 h-10 rounded-full object-cover border shrink-0" />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full ctgm-surface border flex items-center justify-center font-semibold shrink-0">
+                      {l.full_name.split(' ').map((p) => p[0]).slice(0, 2).join('')}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">#{l.hierarchy_rank} · {l.full_name}</div>
+                    <div className="ctgm-muted truncate">{l.official_position} · {l.department}</div>
+                  </div>
+                </div>
+                {canRectify && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingLeaderId(l.id);
+                        setLeaderForm({
+                          full_name: l.full_name,
+                          official_position: l.official_position,
+                          hierarchy_rank: l.hierarchy_rank,
+                          department: l.department,
+                          photo_url: l.photo_url || '',
+                          biography: l.biography || '',
+                          responsibilities: l.responsibilities || '',
+                          ministry_experience: l.ministry_experience || '',
+                          approved_public_contact: l.approved_public_contact || '',
+                          is_active: l.is_active,
+                        });
+                      }}
+                      className="underline font-semibold cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(`/api/admin/resource?table=leaders&id=${l.id}`, { method: 'DELETE' });
+                        if (res.ok) {
+                          await refresh();
+                          onSaved('Leader removed.');
+                        } else {
+                          await reportError(res, 'Could not remove leader.');
+                        }
+                      }}
+                      className="text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
-          <input type="text" placeholder="Lead Minister" value={songForm.lead_minister} onChange={(e) => setSongForm({ ...songForm, lead_minister: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" className="w-full py-2 rounded ctgm-btn-accent font-semibold cursor-pointer">Add Song</button>
+        </div>
+
+        {/* Bulk Register Multiple Leaders */}
+        <form onSubmit={saveBulkLeaders} className="ctgm-surface border rounded p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-serif-editorial text-xl font-semibold">Bulk Register Multiple Leaders</h3>
+              <p className="ctgm-muted">Add several leaders at once in one batch without entering them one by one.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setBulkLeaderRows((prev) => [
+                  ...prev,
+                  {
+                    full_name: '',
+                    official_position: '',
+                    department: 'General Ministry',
+                    hierarchy_rank: (prev[prev.length - 1]?.hierarchy_rank || 10) + 1,
+                    approved_public_contact: '',
+                  },
+                ])
+              }
+              className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Another Row
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {bulkLeaderRows.map((row, idx) => (
+              <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                <input
+                  type="text"
+                  placeholder="Full Name"
+                  value={row.full_name}
+                  onChange={(e) => {
+                    const next = [...bulkLeaderRows];
+                    next[idx] = { ...next[idx], full_name: e.target.value };
+                    setBulkLeaderRows(next);
+                  }}
+                  className="sm:col-span-3 px-2.5 py-2 rounded border ctgm-surface"
+                />
+                <input
+                  type="text"
+                  placeholder="Official Position"
+                  value={row.official_position}
+                  onChange={(e) => {
+                    const next = [...bulkLeaderRows];
+                    next[idx] = { ...next[idx], official_position: e.target.value };
+                    setBulkLeaderRows(next);
+                  }}
+                  className="sm:col-span-3 px-2.5 py-2 rounded border ctgm-surface"
+                />
+                <input
+                  type="text"
+                  placeholder="Department / Group"
+                  value={row.department}
+                  onChange={(e) => {
+                    const next = [...bulkLeaderRows];
+                    next[idx] = { ...next[idx], department: e.target.value };
+                    setBulkLeaderRows(next);
+                  }}
+                  className="sm:col-span-2 px-2.5 py-2 rounded border ctgm-surface"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Rank"
+                  value={row.hierarchy_rank}
+                  onChange={(e) => {
+                    const next = [...bulkLeaderRows];
+                    next[idx] = { ...next[idx], hierarchy_rank: Number(e.target.value) };
+                    setBulkLeaderRows(next);
+                  }}
+                  className="sm:col-span-1 px-2.5 py-2 rounded border ctgm-surface font-mono-data"
+                />
+                <input
+                  type="text"
+                  placeholder="Public Contact (Optional)"
+                  value={row.approved_public_contact}
+                  onChange={(e) => {
+                    const next = [...bulkLeaderRows];
+                    next[idx] = { ...next[idx], approved_public_contact: e.target.value };
+                    setBulkLeaderRows(next);
+                  }}
+                  className="sm:col-span-2 px-2.5 py-2 rounded border ctgm-surface"
+                />
+                <button
+                  type="button"
+                  onClick={() => setBulkLeaderRows((prev) => prev.filter((_, i) => i !== idx))}
+                  className="sm:col-span-1 text-red-600 p-2 cursor-pointer"
+                  title="Remove row"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <button type="submit" disabled={savingBulkLeaders} className="px-5 py-2.5 rounded ctgm-btn-accent font-semibold cursor-pointer disabled:opacity-60">
+            {savingBulkLeaders ? 'Saving Leaders...' : `Register ${bulkLeaderRows.filter((r) => r.full_name.trim()).length || ''} Leaders Now`}
+          </button>
         </form>
       </div>
     );
@@ -313,11 +395,13 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            const method = editingProjectId ? 'PATCH' : 'POST';
             const res = await fetch('/api/admin/resource', {
-              method: 'POST',
+              method,
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 table: 'projects',
+                id: editingProjectId,
                 payload: {
                   ...prjForm,
                   budget_kes: Number(prjForm.budget_kes || 0),
@@ -327,159 +411,117 @@ export function StudioMinistryModeration({
               }),
             });
             if (res.ok) {
-              setPrjForm({ name: '', description: '', location: '', objectives: '', project_leader: '', budget_kes: '', start_date: '', expected_completion_date: '', status: 'active' });
+              setPrjForm(emptyProject);
+              setEditingProjectId(null);
               await refresh();
-              onSaved('Project created.');
+              onSaved(editingProjectId ? 'Project updated.' : 'Project created.');
             } else {
-              await reportError(res, 'Could not create project.');
+              await reportError(res, 'Could not save project.');
             }
           }}
-          className="ctgm-surface border rounded p-6 space-y-3"
+          className="ctgm-surface border rounded p-6 space-y-3 h-fit"
         >
-          <h2 className="font-serif-editorial text-2xl font-semibold">Create Ministry Project</h2>
+          <div className="flex justify-between items-center">
+            <h2 className="font-serif-editorial text-2xl font-semibold">
+              {editingProjectId ? 'Edit Ministry Project' : 'Create Ministry Project'}
+            </h2>
+            {editingProjectId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProjectId(null);
+                  setPrjForm(emptyProject);
+                }}
+                className="underline cursor-pointer"
+              >
+                Cancel Edit
+              </button>
+            )}
+          </div>
           <input type="text" required placeholder="Project Name" value={prjForm.name} onChange={(e) => setPrjForm({ ...prjForm, name: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <input type="text" placeholder="Location" value={prjForm.location} onChange={(e) => setPrjForm({ ...prjForm, location: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
             <input type="text" placeholder="Project Leader" value={prjForm.project_leader} onChange={(e) => setPrjForm({ ...prjForm, project_leader: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-            <input type="number" required placeholder="Budget (KES)" value={prjForm.budget_kes} onChange={(e) => setPrjForm({ ...prjForm, budget_kes: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+            <input type="number" required placeholder="Budget (KES — Leaders Only)" value={prjForm.budget_kes} onChange={(e) => setPrjForm({ ...prjForm, budget_kes: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
             <select value={prjForm.status} onChange={(e) => setPrjForm({ ...prjForm, status: e.target.value })} className="px-3 py-2 rounded border ctgm-surface">
               <option value="planned">Planned</option><option value="active">Active</option><option value="completed">Completed</option>
             </select>
             <input type="date" value={prjForm.start_date} onChange={(e) => setPrjForm({ ...prjForm, start_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
             <input type="date" value={prjForm.expected_completion_date} onChange={(e) => setPrjForm({ ...prjForm, expected_completion_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
           </div>
-          <textarea rows={2} placeholder="Objectives & Description" value={prjForm.description} onChange={(e) => setPrjForm({ ...prjForm, description: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">Save Project</button>
+          <input type="text" placeholder="Project Objectives" value={prjForm.objectives} onChange={(e) => setPrjForm({ ...prjForm, objectives: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <textarea rows={2} placeholder="Description & Public Impact" value={prjForm.description} onChange={(e) => setPrjForm({ ...prjForm, description: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
+              <Upload className="w-3.5 h-3.5" /> {uploadingPhoto ? 'Uploading...' : `Add Project Photo (${prjForm.photos.length})`}
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) uploadTo(f, 'media-gallery', (url) => setPrjForm((prev) => ({ ...prev, photos: [...prev.photos, url] })));
+                }}
+                className="hidden"
+              />
+            </label>
+          </div>
+          <button type="submit" disabled={uploadingPhoto} className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
+            {editingProjectId ? 'Save Project Changes' : 'Save Project'}
+          </button>
         </form>
 
         <div className="ctgm-surface border rounded p-6 space-y-2.5">
           <h3 className="font-serif-editorial text-xl font-semibold">Projects ({projects.length})</h3>
           {projects.map((p) => (
-            <div key={p.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center">
+            <div key={p.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-2">
               <div>
                 <div className="font-semibold">{p.name}</div>
-                <div className="ctgm-muted font-mono-data">{p.location} · Budget KES {Number(p.budget_kes).toLocaleString()}</div>
+                <div className="ctgm-muted font-mono-data">{p.location} · Budget KES {Number(p.budget_kes || 0).toLocaleString()}</div>
               </div>
               {canRectify && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await fetch(`/api/admin/resource?table=projects&id=${p.id}`, { method: 'DELETE' });
-                    if (res.ok) {
-                      await refresh();
-                      onSaved('Project deleted.');
-                    } else {
-                      await reportError(res, 'Could not delete project.');
-                    }
-                  }}
-                  className="text-red-600 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingProjectId(p.id);
+                      setPrjForm({
+                        name: p.name,
+                        description: p.description || '',
+                        location: p.location || '',
+                        objectives: p.objectives || '',
+                        project_leader: p.project_leader || '',
+                        budget_kes: String(p.budget_kes || ''),
+                        start_date: p.start_date || '',
+                        expected_completion_date: p.expected_completion_date || '',
+                        photos: p.photos || [],
+                        status: p.status,
+                      });
+                    }}
+                    className="underline cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`/api/admin/resource?table=projects&id=${p.id}`, { method: 'DELETE' });
+                      if (res.ok) {
+                        await refresh();
+                        onSaved('Project deleted.');
+                      } else {
+                        await reportError(res, 'Could not delete project.');
+                      }
+                    }}
+                    className="text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               )}
             </div>
           ))}
         </div>
-      </div>
-    );
-  }
-
-  if (section === 'media') {
-    return (
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const res = await fetch('/api/admin/resource', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ table: 'sermons', payload: serForm }),
-            });
-            if (res.ok) {
-              setSerForm({ ...serForm, title: '', bible_reference: '', description: '', youtube_url: '', facebook_url: '', sermon_notes: '' });
-              await refresh();
-              onSaved('Sermon published.');
-            } else {
-              await reportError(res, 'Could not publish sermon.');
-            }
-          }}
-          className="ctgm-surface border rounded p-6 space-y-2.5"
-        >
-          <h2 className="font-serif-editorial text-2xl font-semibold">Publish Sermon ({sermons.length})</h2>
-          <input type="text" required placeholder="Sermon Title" value={serForm.title} onChange={(e) => setSerForm({ ...serForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input type="text" required placeholder="Preacher" value={serForm.preacher} onChange={(e) => setSerForm({ ...serForm, preacher: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-            <input type="date" value={serForm.sermon_date} onChange={(e) => setSerForm({ ...serForm, sermon_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
-            <input type="text" placeholder="Bible Ref" value={serForm.bible_reference} onChange={(e) => setSerForm({ ...serForm, bible_reference: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-          </div>
-          <input type="url" placeholder="YouTube Link" value={serForm.youtube_url} onChange={(e) => setSerForm({ ...serForm, youtube_url: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <input type="url" placeholder="Facebook Link" value={serForm.facebook_url} onChange={(e) => setSerForm({ ...serForm, facebook_url: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <textarea rows={2} placeholder="Description / Sermon Notes" value={serForm.description} onChange={(e) => setSerForm({ ...serForm, description: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">Publish Sermon</button>
-        </form>
-
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (mediaForm.media_type === 'image' && !mediaForm.media_url) {
-              onSaved('Error: Please upload a photograph first before saving.');
-              return;
-            }
-            const res = await fetch('/api/admin/resource', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ table: 'media_gallery', payload: mediaForm }),
-            });
-            if (res.ok) {
-              setMediaForm({ ...mediaForm, title: '', media_url: '', caption: '' });
-              await refresh();
-              onSaved('Media item published.');
-            } else {
-              await reportError(res, 'Could not publish media item.');
-            }
-          }}
-          className="ctgm-surface border rounded p-6 space-y-2.5"
-        >
-          <h2 className="font-serif-editorial text-2xl font-semibold">Add Photo or Video ({media.length})</h2>
-          <input type="text" required placeholder="Media Title" value={mediaForm.title} onChange={(e) => setMediaForm({ ...mediaForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select value={mediaForm.category} onChange={(e) => setMediaForm({ ...mediaForm, category: e.target.value })} className="px-3 py-2 rounded border ctgm-surface">
-              <option>Conferences</option><option>Evangelism</option><option>Worship</option><option>Baptisms</option><option>Prayer meetings</option><option>Projects</option><option>Church activities</option>
-            </select>
-            <select value={mediaForm.media_type} onChange={(e) => setMediaForm({ ...mediaForm, media_type: e.target.value as 'image' | 'video' })} className="px-3 py-2 rounded border ctgm-surface">
-              <option value="image">Photograph</option>
-              <option value="video">Video Link</option>
-            </select>
-            <input type="date" value={mediaForm.media_date} onChange={(e) => setMediaForm({ ...mediaForm, media_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
-          </div>
-          {mediaForm.media_type === 'image' ? (
-            <div className="space-y-2">
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />{' '}
-                {uploadingPhoto ? 'Uploading to Cloudinary...' : mediaForm.media_url ? 'Replace Photograph' : 'Upload Photograph'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = '';
-                    if (f) uploadTo(f, 'media-gallery', (url) => setMediaForm((prev) => ({ ...prev, media_url: url })));
-                  }}
-                  className="hidden"
-                />
-              </label>
-              {mediaForm.media_url && (
-                <div className="aspect-[16/9] max-w-xs rounded overflow-hidden border bg-black">
-                  <img src={mediaForm.media_url} alt="Uploaded preview" className="w-full h-full object-cover" />
-                </div>
-              )}
-            </div>
-          ) : (
-            <input type="url" required placeholder="YouTube or Facebook Video URL" value={mediaForm.media_url} onChange={(e) => setMediaForm({ ...mediaForm, media_url: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          )}
-          <input type="text" placeholder="Caption" value={mediaForm.caption} onChange={(e) => setMediaForm({ ...mediaForm, caption: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" disabled={uploadingPhoto} className="px-4 py-2 rounded ctgm-btn-accent font-semibold cursor-pointer disabled:opacity-60">Save Media</button>
-        </form>
       </div>
     );
   }

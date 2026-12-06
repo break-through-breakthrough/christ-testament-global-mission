@@ -16,6 +16,7 @@ export async function GET(request: Request) {
   const month = searchParams.get('month');
   const year = searchParams.get('year');
   const church = searchParams.get('church');
+  const meeting = searchParams.get('meeting');
   const eventId = searchParams.get('eventId');
   const q = searchParams.get('q')?.trim().toLowerCase();
 
@@ -38,6 +39,10 @@ export async function GET(request: Request) {
     params.push(`%${church}%`);
     where.push(`church_name ilike $${params.length}`);
   }
+  if (meeting) {
+    params.push(meeting);
+    where.push(`meeting_title = $${params.length}`);
+  }
   if (eventId) {
     params.push(eventId);
     where.push(`event_id = $${params.length}`);
@@ -45,11 +50,26 @@ export async function GET(request: Request) {
 
   const table = canViewPhones ? 'public.attendance_records' : 'public.public_attendance_view';
   const sqlWhere = where.length > 0 ? `where ${where.join(' and ')}` : '';
-  let records = await dbQuery<Record<string, unknown>>(
-    `select * from ${table} ${sqlWhere} order by attendance_date desc limit 500`,
-    params
-  );
+  const [rawRecords, dailyGroups, missionNames] = await Promise.all([
+    dbQuery<Record<string, unknown>>(
+      `select * from ${table} ${sqlWhere} order by attendance_date desc, created_at desc limit 500`,
+      params
+    ),
+    dbQuery<{ attendance_date: string; meeting_title: string; total_count: string; present_count: string }>(
+      `select attendance_date, meeting_title,
+              count(*)::text as total_count,
+              count(*) filter (where status = 'Present')::text as present_count
+       from public.public_attendance_view
+       group by attendance_date, meeting_title
+       order by attendance_date desc, meeting_title asc
+       limit 120`
+    ),
+    dbQuery<{ meeting_title: string }>(
+      `select distinct meeting_title from public.public_attendance_view order by meeting_title asc`
+    ),
+  ]);
 
+  let records = rawRecords;
   if (q) {
     records = records.filter(
       (r) =>
@@ -59,7 +79,17 @@ export async function GET(request: Request) {
     );
   }
 
-  return NextResponse.json({ records, canViewPhones });
+  return NextResponse.json({
+    records,
+    canViewPhones,
+    dailyGroups: dailyGroups.map((g) => ({
+      attendance_date: g.attendance_date,
+      meeting_title: g.meeting_title,
+      total_count: Number(g.total_count || 0),
+      present_count: Number(g.present_count || 0),
+    })),
+    missions: missionNames.map((m) => m.meeting_title).filter(Boolean),
+  });
 }
 
 export async function POST(request: Request) {

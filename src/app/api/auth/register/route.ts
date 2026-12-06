@@ -5,10 +5,38 @@ import { isLeadershipRole } from '@/lib/permissions';
 import { SESSION_COOKIE, signSessionToken, writeAuditLog } from '@/lib/auth-server';
 import type { RoleName } from '@/lib/types';
 
+async function syncNeonAuthSignUp(params: {
+  fullName: string;
+  email: string;
+  password: string;
+}): Promise<{ externalId?: string; error?: string }> {
+  const baseUrl = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/+$/, '');
+  if (!baseUrl) return {};
+  try {
+    const res = await fetch(`${baseUrl}/sign-up/email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: params.fullName,
+        email: params.email,
+        password: params.password,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { error: String(data?.message || data?.error || 'Neon Auth sign-up rejected.') };
+    }
+    const externalId = data?.user?.id ? String(data.user.id) : undefined;
+    return { externalId };
+  } catch {
+    return {};
+  }
+}
+
 export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
-      { error: 'Neon database is not configured yet. Add DATABASE_URL in .env.local.' },
+      { error: 'Neon database is not configured yet. Add DATABASE_URL in Vercel Environment Variables.' },
       { status: 503 }
     );
   }
@@ -22,20 +50,20 @@ export async function POST(request: Request) {
     const department = body.department ? String(body.department).trim() : null;
     const leadershipCode = String(body.leadershipCode || '').trim();
 
-    if (!fullName || !email || password.length < 8) {
+    if (!fullName || !email || !email.includes('@') || password.length < 8) {
       return NextResponse.json(
-        { error: 'Full name, valid email, and a password of at least 8 characters are required.' },
+        { error: 'Full name, valid email address, and a password of at least 8 characters are required.' },
         { status: 400 }
       );
     }
 
-    const existingUser = await dbQueryOne<{ id: string }>(
-      `select id from public.user_profiles where lower(email) = $1 limit 1`,
+    const existingUser = await dbQueryOne<{ id: string; password_hash: string | null }>(
+      `select id, password_hash from public.user_profiles where lower(email) = $1 limit 1`,
       [email]
     );
-    if (existingUser) {
+    if (existingUser && existingUser.password_hash) {
       return NextResponse.json(
-        { error: 'An account with that email address already exists.' },
+        { error: 'An account with this email address already exists. Please use Sign In instead.' },
         { status: 409 }
       );
     }
@@ -87,28 +115,59 @@ export async function POST(request: Request) {
       }
     }
 
+    // If Neon Auth (Better Auth endpoint) is configured, register there too
+    const neonAuth = await syncNeonAuthSignUp({ fullName, email, password });
     const passwordHash = await bcrypt.hash(password, 12);
-    const created = await dbQueryOne<{ id: string }>(
-      `insert into public.user_profiles (full_name, email, password_hash, role, department, position_title)
-       values ($1, $2, $3, $4, $5, $6)
-       returning id`,
-      [
-        fullName,
-        email,
-        passwordHash,
-        finalRole,
-        department,
-        finalRole === 'viewer' ? 'Registered Member' : 'Leadership Personnel',
-      ]
-    );
 
-    if (!created) {
-      return NextResponse.json({ error: 'Unable to register account.' }, { status: 500 });
+    let userRow: { id: string } | null = null;
+    if (existingUser && !existingUser.password_hash) {
+      // Complete password setup for a legacy/migrated profile without a password hash
+      userRow = await dbQueryOne<{ id: string }>(
+        `update public.user_profiles
+         set full_name = $1, password_hash = $2, updated_at = now()
+         where id = $3
+         returning id`,
+        [fullName, passwordHash, existingUser.id]
+      );
+    } else if (neonAuth.externalId && /^[0-9a-f-]{36}$/i.test(neonAuth.externalId)) {
+      userRow = await dbQueryOne<{ id: string }>(
+        `insert into public.user_profiles (id, full_name, email, password_hash, role, department, position_title)
+         values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (id) do update set full_name = excluded.full_name, password_hash = excluded.password_hash
+         returning id`,
+        [
+          neonAuth.externalId,
+          fullName,
+          email,
+          passwordHash,
+          finalRole,
+          department,
+          finalRole === 'viewer' ? 'Registered Member' : 'Leadership Personnel',
+        ]
+      );
+    } else {
+      userRow = await dbQueryOne<{ id: string }>(
+        `insert into public.user_profiles (full_name, email, password_hash, role, department, position_title)
+         values ($1, $2, $3, $4, $5, $6)
+         returning id`,
+        [
+          fullName,
+          email,
+          passwordHash,
+          finalRole,
+          department,
+          finalRole === 'viewer' ? 'Registered Member' : 'Leadership Personnel',
+        ]
+      );
+    }
+
+    if (!userRow) {
+      return NextResponse.json({ error: 'Unable to save member profile in Neon.' }, { status: 500 });
     }
 
     await writeAuditLog({
       actor: {
-        id: created.id,
+        id: userRow.id,
         full_name: fullName,
         email,
         role: finalRole,
@@ -119,14 +178,18 @@ export async function POST(request: Request) {
       },
       action: isLeadershipRole(finalRole) ? 'LEADERSHIP_REGISTERED' : 'VIEWER_REGISTERED',
       targetTable: 'user_profiles',
-      targetId: created.id,
+      targetId: userRow.id,
       details: { role: finalRole, department },
     });
 
     const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
-    const token = signSessionToken(created.id, expiresAt);
+    const token = signSessionToken(userRow.id, expiresAt);
 
-    const response = NextResponse.json({ ok: true, role: finalRole });
+    const response = NextResponse.json({
+      ok: true,
+      role: finalRole,
+      message: 'Account created and signed in.',
+    });
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',

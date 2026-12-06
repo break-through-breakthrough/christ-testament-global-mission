@@ -8,9 +8,11 @@ import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
 import { getNairobiToday } from '@/lib/daily-cycle';
+import { isFinanceOfficer } from '@/lib/permissions';
 
 export default function HomePage() {
   const {
+    user,
     organization,
     scriptures,
     events,
@@ -19,10 +21,10 @@ export default function HomePage() {
     leaders,
     projects,
     media,
-    worshipSongs,
     impactSummary,
   } = usePortal();
 
+  const canSeeFinance = isFinanceOfficer(user?.role);
   const today = getNairobiToday();
   const dailyScripture =
     scriptures.find((s) => s.scripture_date === today) || scriptures[0] || null;
@@ -31,7 +33,7 @@ export default function HomePage() {
   const upcomingEvents = events.filter((e) => e.status === 'upcoming').slice(0, 3);
   const topLeaders = leaders.slice(0, 3);
   const featuredProjects = projects.slice(0, 2);
-  const photos = media.filter((m) => m.media_type === 'image').slice(0, 4);
+  const photos = media.filter((m) => m.media_type === 'image' && m.is_published).slice(0, 4);
   const videos = media.filter((m) => m.media_type === 'video').slice(0, 2);
 
   return (
@@ -244,9 +246,9 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* 6. Leadership, Praise & Worship, Projects & Media Highlights */}
+        {/* 6. Leadership, Ministry Projects & Media Highlights */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14 border-b space-y-12" style={{ borderColor: 'var(--ctgm-border)' }}>
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Leadership Intro */}
             <div className="ctgm-surface border rounded p-6 space-y-3">
               <div className="flex items-center gap-2 text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
@@ -270,30 +272,10 @@ export default function HomePage() {
               </Link>
             </div>
 
-            {/* Praise & Worship */}
+            {/* Ministry Projects (Public details without financial figures) */}
             <div className="ctgm-surface border rounded p-6 space-y-3">
               <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-                Department Spotlight
-              </div>
-              <h3 className="font-serif-editorial text-2xl font-semibold">Praise & Worship</h3>
-              <p className="text-xs ctgm-muted leading-relaxed">
-                Rehearsal schedules, choir & instrumental rosters, and upcoming service worship song lists.
-              </p>
-              {worshipSongs.length > 0 && (
-                <div className="text-xs ctgm-surface-alt border rounded p-3">
-                  <span className="font-semibold">Latest Scheduled Song: </span>
-                  {worshipSongs[0].title}
-                </div>
-              )}
-              <Link href="/ministry" className="inline-flex items-center gap-1 text-xs font-semibold hover:underline">
-                Department Details <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-
-            {/* Ministry Projects */}
-            <div className="ctgm-surface border rounded p-6 space-y-3">
-              <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-                Missions & Development
+                Missions &amp; Outreach
               </div>
               <h3 className="font-serif-editorial text-2xl font-semibold">Ministry Projects</h3>
               {featuredProjects.length > 0 ? (
@@ -301,17 +283,22 @@ export default function HomePage() {
                   {featuredProjects.map((p) => (
                     <div key={p.id} className="ctgm-surface-alt border rounded p-3">
                       <div className="font-semibold">{p.name}</div>
-                      <div className="ctgm-muted font-mono-data mt-0.5">
-                        Raised {formatKES(p.raised_kes)} / Budget {formatKES(p.budget_kes)}
+                      <div className="ctgm-muted mt-0.5">
+                        {p.location || 'Ministry Initiative'} · {p.status.toUpperCase()}
                       </div>
+                      {canSeeFinance && (
+                        <div className="ctgm-muted font-mono-data mt-1">
+                          Raised {formatKES(p.raised_kes)} / Budget {formatKES(p.budget_kes)}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs ctgm-muted">Active mission & sanctuary projects will display here with live financial progress.</p>
+                <p className="text-xs ctgm-muted">Active mission &amp; outreach projects and their impact appear here.</p>
               )}
               <Link href="/ministry" className="inline-flex items-center gap-1 text-xs font-semibold hover:underline">
-                View Projects <ArrowRight className="w-3.5 h-3.5" />
+                Explore Projects <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
           </div>

@@ -19,6 +19,7 @@ const GIVING_CATEGORIES = [
 
 export default function GivingPage() {
   const { organization, projects } = usePortal();
+  const categories = GIVING_CATEGORIES;
   const mpesa = organization.mpesa_config;
 
   const [category, setCategory] = useState('Missions');
@@ -196,7 +197,7 @@ export default function GivingPage() {
                   onChange={(e) => setCategory(e.target.value)}
                   className="w-full px-3 py-2 rounded border ctgm-surface text-xs"
                 >
-                  {GIVING_CATEGORIES.map((c) => (
+                  {categories.map((c) => (
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
@@ -217,7 +218,7 @@ export default function GivingPage() {
 
             {projects.length > 0 && (
               <div>
-                <label className="block text-xs font-medium mb-1">Designate to Specific Project (Optional)</label>
+                <label className="block text-xs font-medium mb-1">Support a Specific Ministry Project (Optional)</label>
                 <select
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
@@ -262,7 +263,7 @@ export default function GivingPage() {
               disabled={stkLoading}
               className="w-full py-2.5 rounded ctgm-btn-primary text-xs font-semibold uppercase tracking-wider cursor-pointer disabled:opacity-60"
             >
-              {stkLoading ? 'Contacting Safaricom Daraja...' : `Initiate M-Pesa Payment ${amountKes ? `(${formatKES(amountKes)})` : ''}`}
+              {stkLoading ? 'Contacting Safaricom Daraja...' : `Support the Mission via M-Pesa ${amountKes ? `(${formatKES(amountKes)})` : ''}`}
             </button>
 
             {txStatus && (

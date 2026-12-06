@@ -8,7 +8,7 @@ import {
   BROCHURE_FALLBACK_WORSHIP_MEMBERS,
   DEFAULT_ORGANIZATION_PLACEHOLDER,
 } from '@/lib/defaults';
-import { isLeadershipRole } from '@/lib/permissions';
+import { isFinanceOfficer, isLeadershipRole } from '@/lib/permissions';
 import type { OrganizationSettings, ScriptureItem, SermonItem } from '@/lib/types';
 
 export async function GET() {
@@ -40,6 +40,7 @@ export async function GET() {
       worshipSongs: [],
       projects: [],
       sermons: fallbackFeed.sermons,
+      mediaAlbums: [],
       media: [],
       updates: [],
       prayerRequests: [],
@@ -51,17 +52,16 @@ export async function GET() {
 
   try {
     const isLeader = isLeadershipRole(profile?.role);
+    const canSeeFinance = isFinanceOfficer(profile?.role);
 
     const [
       rawOrgRow,
       scriptureRows,
       eventRows,
       leaderRows,
-      deptRows,
-      wMemberRows,
-      wSongRows,
       projectRows,
       sermonRows,
+      albumRows,
       mediaRows,
       updateRows,
       prayerRows,
@@ -86,10 +86,10 @@ export async function GET() {
       dbQuery<{ is_active: boolean } & Record<string, unknown>>(
         `select * from public.leaders order by hierarchy_rank asc`
       ),
-      dbQuery(`select * from public.departments order by name asc`),
-      dbQuery(`select * from public.praise_worship_members order by full_name asc`),
-      dbQuery(`select * from public.praise_worship_songs order by scheduled_date desc`),
-      dbQuery<{ id: string } & Record<string, unknown>>(`select * from public.projects order by created_at desc`),
+      dbQuery<{ id: string } & Record<string, unknown>>(
+        `select id, name, description, location, objectives, project_leader, start_date, expected_completion_date, photos, videos, progress_reports, status${canSeeFinance ? ', budget_kes' : ''}
+         from public.projects order by created_at desc`
+      ),
       isLeader
         ? dbQuery<SermonItem & Record<string, unknown>>(
             `select * from public.sermons order by sermon_date desc limit 1200`
@@ -98,7 +98,8 @@ export async function GET() {
             `select * from public.sermons where sermon_date <= $1 order by sermon_date desc limit 120`,
             [todayNairobi]
           ),
-      dbQuery(`select * from public.media_gallery order by media_date desc`),
+      dbQuery(`select * from public.media_albums order by album_date desc, created_at desc`),
+      dbQuery(`select * from public.media_gallery order by media_date desc, created_at desc`),
       dbQuery<{ status: string; publish_at: string } & Record<string, unknown>>(
         `select * from public.updates order by publish_at desc`
       ),
@@ -109,7 +110,7 @@ export async function GET() {
         `select * from public.comments order by created_at desc`
       ),
       dbQuery<{ status: string } & Record<string, unknown>>(
-        `select * from public.public_attendance_view order by attendance_date desc limit 200`
+        `select * from public.public_attendance_view order by attendance_date desc limit 300`
       ),
       dbQuery<{
         record_type: string;
@@ -119,12 +120,16 @@ export async function GET() {
         `select id, event_id, record_type, record_date, location, count, minister_responsible, follow_up_progress, approved_for_aggregate
          from public.ministry_impact`
       ),
-      dbQuery<{ project_id: string | null; amount_kes: number }>(
-        `select project_id, amount_kes from public.financial_collections where verified = true`
-      ),
-      dbQuery<{ project_id: string | null; amount_kes: number }>(
-        `select project_id, amount_kes from public.financial_expenditures`
-      ),
+      canSeeFinance
+        ? dbQuery<{ project_id: string | null; amount_kes: number }>(
+            `select project_id, amount_kes from public.financial_collections where verified = true`
+          )
+        : Promise.resolve([]),
+      canSeeFinance
+        ? dbQuery<{ project_id: string | null; amount_kes: number }>(
+            `select project_id, amount_kes from public.financial_expenditures`
+          )
+        : Promise.resolve([]),
     ]);
 
     const rawOrg = rawOrgRow || DEFAULT_ORGANIZATION_PLACEHOLDER;
@@ -140,6 +145,7 @@ export async function GET() {
     };
 
     const projects = projectRows.map((proj) => {
+      if (!canSeeFinance) return proj;
       const raised = collectionRows
         .filter((c) => c.project_id === proj.id)
         .reduce((s, c) => s + Number(c.amount_kes || 0), 0);
@@ -171,6 +177,28 @@ export async function GET() {
     const hasTodaySermon = sermonRows.some((s) => s.sermon_date === todayNairobi);
     const resolvedSermons = hasTodaySermon ? sermonRows : [todayPlan.sermon, ...sermonRows];
 
+    const visibleAlbums = isLeader
+      ? (albumRows as Array<{ id: string; is_published?: boolean } & Record<string, unknown>>)
+      : (albumRows as Array<{ id: string; is_published?: boolean } & Record<string, unknown>>).filter(
+          (a) => a.is_published === true
+        );
+    const publishedAlbumIds = new Set(visibleAlbums.map((a) => a.id));
+
+    const visibleMedia = isLeader
+      ? mediaRows
+      : (
+          mediaRows as Array<{
+            media_type?: string;
+            is_published?: boolean;
+            album_id?: string | null;
+          } & Record<string, unknown>>
+        ).filter((m) => {
+          if (m.media_type === 'video') return true;
+          if (m.is_published !== true) return false;
+          if (m.album_id && !publishedAlbumIds.has(m.album_id)) return false;
+          return true;
+        });
+
     return NextResponse.json({
       dbConfigured: true,
       cloudinaryConfigured,
@@ -179,12 +207,13 @@ export async function GET() {
       scriptures: resolvedScriptures,
       events: eventRows,
       leaders: visibleLeaders.length ? visibleLeaders : BROCHURE_FALLBACK_LEADERS,
-      departments: deptRows,
-      worshipMembers: wMemberRows.length ? wMemberRows : BROCHURE_FALLBACK_WORSHIP_MEMBERS,
-      worshipSongs: wSongRows,
+      departments: [],
+      worshipMembers: [],
+      worshipSongs: [],
       projects,
       sermons: resolvedSermons,
-      media: mediaRows,
+      mediaAlbums: visibleAlbums,
+      media: visibleMedia,
       updates: visibleUpdates,
       prayerRequests: visiblePrayers,
       comments: visibleComments,

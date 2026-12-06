@@ -41,14 +41,14 @@ create table if not exists public.role_permissions (
 
 insert into public.role_permissions (role, permissions, description) values
   ('super_administrator', '["*"]', 'Full platform governance, security settings, user roles, and audit logs'),
-  ('administrator', '["org.manage","events.manage","attendance.manage","attendance.view_phones","scriptures.manage","leaders.manage","departments.manage","projects.manage","sermons.manage","media.manage","updates.manage","comments.moderate","prayers.view","reports.export","theme.manage","users.manage","security.manage"]', 'Full operational and editorial management'),
-  ('general_secretary', '["events.manage","attendance.manage","attendance.view_phones","updates.manage","leaders.manage","reports.export","comments.moderate"]', 'Minutes, attendance registers, official notices, and reports'),
-  ('treasurer', '["finance.manage","mpesa.manage","projects.finance","reports.export"]', 'Collections, expenditures, M-Pesa verification, and financial reports'),
-  ('pastor_minister', '["scriptures.manage","sermons.manage","prayers.view","impact.manage","events.view","updates.manage"]', 'Word ministry, prayer care, souls saved, and baptisms'),
-  ('department_leader', '["praise_worship.manage","departments.manage","events.view","media.manage"]', 'Departmental rosters, rehearsals, worship schedules, and activities'),
-  ('authorized_editor', '["scriptures.manage","events.manage","media.manage","sermons.manage","updates.manage","comments.moderate"]', 'Approved content publishing and media updates'),
+  ('administrator', '["org.manage","events.manage","attendance.manage","attendance.view_phones","scriptures.manage","leaders.manage","projects.manage","projects.finance","finance.manage","mpesa.manage","impact.manage","minutes.manage","sermons.manage","media.manage","updates.manage","comments.moderate","prayers.view","reports.export","theme.manage","users.manage","security.manage","records.rectify"]', 'Full operational, financial, impact, M-Pesa, and editorial management'),
+  ('general_secretary', '["events.manage","attendance.manage","attendance.view_phones","updates.manage","leaders.manage","minutes.manage","reports.export","comments.moderate"]', 'Minutes, attendance registers, official notices, and reports'),
+  ('treasurer', '["finance.manage","mpesa.manage","projects.finance","minutes.manage","reports.export"]', 'Collections, expenditures, M-Pesa verification, and financial reports'),
+  ('pastor_minister', '["scriptures.manage","sermons.manage","prayers.view","impact.manage","minutes.manage","updates.manage"]', 'Word ministry, prayer care, souls saved, and baptisms'),
+  ('department_leader', '["media.manage","minutes.manage","events.manage"]', 'Activities, media albums, and leadership coordination'),
+  ('authorized_editor', '["scriptures.manage","events.manage","media.manage","sermons.manage","updates.manage","comments.moderate","minutes.manage"]', 'Approved content publishing and media updates'),
   ('viewer', '["public.view","notes.own"]', 'Standard registered member with private My Notes and profile')
-on conflict (role) do nothing;
+on conflict (role) do update set permissions = excluded.permissions, description = excluded.description;
 
 -- 2. SECURITY SETTINGS & AUDIT LOGS
 create table if not exists public.security_settings (
@@ -324,8 +324,24 @@ create table if not exists public.sermons (
 
 alter table public.sermons add column if not exists created_by uuid;
 
+create table if not exists public.media_albums (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  description text,
+  album_date date not null default current_date,
+  category text not null default 'Evangelism',
+  cover_url text,
+  is_published boolean not null default false,
+  created_by uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.media_albums add column if not exists is_published boolean not null default false;
+
 create table if not exists public.media_gallery (
   id uuid primary key default gen_random_uuid(),
+  album_id uuid references public.media_albums(id) on delete set null,
   title text not null,
   category text not null check (category in ('Conferences','Evangelism','Worship','Baptisms','Prayer meetings','Projects','Church activities')),
   media_type text not null default 'image' check (media_type in ('image', 'video')),
@@ -333,11 +349,32 @@ create table if not exists public.media_gallery (
   platform text,
   caption text,
   media_date date not null default current_date,
+  is_published boolean not null default false,
   created_by uuid,
   created_at timestamptz not null default now()
 );
 
 alter table public.media_gallery add column if not exists created_by uuid;
+alter table public.media_gallery add column if not exists album_id uuid references public.media_albums(id) on delete set null;
+alter table public.media_gallery add column if not exists is_published boolean not null default false;
+
+create table if not exists public.leadership_minutes (
+  id uuid primary key default gen_random_uuid(),
+  meeting_title text not null,
+  meeting_date date not null default current_date,
+  venue text,
+  chairperson text,
+  secretary text,
+  attendees text,
+  agenda text,
+  discussions text not null,
+  resolutions text,
+  action_points text,
+  next_meeting_date date,
+  created_by uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
 
 create table if not exists public.updates (
   id uuid primary key default gen_random_uuid(),

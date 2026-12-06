@@ -6,12 +6,14 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { AuthDialog } from '@/components/AuthDialog';
-import { ROLE_LABELS, isLeadershipRole } from '@/lib/permissions';
+import { ROLE_LABELS, isFinanceOfficer, isLeadershipRole } from '@/lib/permissions';
 import { StudioOrgAndSecurity } from '@/components/studio/StudioOrgAndTheme';
 import { StudioEventsAttendanceScriptures } from '@/components/studio/StudioEventsAndAttendance';
 import { StudioFinanceMpesaImpact } from '@/components/studio/StudioFinanceAndMpesa';
 import { StudioMinistryModeration } from '@/components/studio/StudioMinistryAndModeration';
 import { StudioExcelImport } from '@/components/studio/StudioExcelImport';
+import { StudioMinutes } from '@/components/studio/StudioMinutes';
+import { StudioMediaManager } from '@/components/studio/StudioMediaManager';
 
 type StudioTab =
   | 'org'
@@ -22,7 +24,7 @@ type StudioTab =
   | 'mpesa'
   | 'impact'
   | 'leaders'
-  | 'worship'
+  | 'minutes'
   | 'projects'
   | 'media'
   | 'moderation'
@@ -32,18 +34,18 @@ type StudioTab =
   | 'reports'
   | 'import';
 
-const STUDIO_NAV: Array<{ id: StudioTab; label: string }> = [
+const STUDIO_NAV: Array<{ id: StudioTab; label: string; financeOnly?: boolean }> = [
   { id: 'org', label: '1. Organization, Logo & Contact' },
   { id: 'scriptures', label: '2. Daily Scriptures' },
   { id: 'events', label: '3. Events & Posters' },
-  { id: 'attendance', label: '4. Attendance Register' },
-  { id: 'finance', label: '5. Financial Records' },
-  { id: 'mpesa', label: '6. M-Pesa Settings & Verification' },
+  { id: 'attendance', label: '4. Daily Attendance Lists' },
+  { id: 'finance', label: '5. Financial Records', financeOnly: true },
+  { id: 'mpesa', label: '6. M-Pesa Settings & Verification', financeOnly: true },
   { id: 'impact', label: '7. Souls Saved & Baptisms' },
   { id: 'leaders', label: '8. Leadership Directory' },
-  { id: 'worship', label: '9. Departments & Worship' },
+  { id: 'minutes', label: "9. Leaders' Minutes & Records" },
   { id: 'projects', label: '10. Projects' },
-  { id: 'media', label: '11. Sermons & Media' },
+  { id: 'media', label: '11. Sermons, Albums & Gallery' },
   { id: 'moderation', label: '12. Updates, Prayers & Comments' },
   { id: 'theme', label: '13. Theme Studio' },
   { id: 'users', label: '14. Users & Audit Logs' },
@@ -199,7 +201,7 @@ export default function StudioPage() {
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <aside className="lg:col-span-3 ctgm-surface border rounded p-3 h-fit space-y-1">
-                {STUDIO_NAV.map((item) => (
+                {STUDIO_NAV.filter((item) => !item.financeOnly || isFinanceOfficer(user?.role)).map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -224,13 +226,13 @@ export default function StudioPage() {
                   <StudioFinanceMpesaImpact section={tab} onSaved={notify} />
                 )}
                 {(tab === 'leaders' ||
-                  tab === 'worship' ||
                   tab === 'projects' ||
-                  tab === 'media' ||
                   tab === 'moderation' ||
                   tab === 'users') && (
                   <StudioMinistryModeration section={tab} onSaved={notify} />
                 )}
+                {tab === 'minutes' && <StudioMinutes onSaved={notify} />}
+                {tab === 'media' && <StudioMediaManager onSaved={notify} />}
                 {tab === 'import' && <StudioExcelImport onSaved={notify} />}
               </section>
             </div>
