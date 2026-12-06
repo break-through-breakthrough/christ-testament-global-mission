@@ -76,19 +76,23 @@ export async function initiateDarajaStkPush(params: {
   }
 
   const shortcode = process.env.MPESA_SHORTCODE!;
+  const tillNumber = process.env.MPESA_TILL_NUMBER?.trim() || '';
   const passkey = process.env.MPESA_PASSKEY!;
   const timestamp = darajaTimestamp();
   const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
   const accessToken = await getDarajaAccessToken();
+  const txType =
+    process.env.MPESA_TRANSACTION_TYPE?.trim() ||
+    (tillNumber ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline');
 
   const payload = {
     BusinessShortCode: shortcode,
     Password: password,
     Timestamp: timestamp,
-    TransactionType: process.env.MPESA_TRANSACTION_TYPE || 'CustomerPayBillOnline',
+    TransactionType: txType,
     Amount: Math.round(params.amountKes),
     PartyA: msisdn,
-    PartyB: shortcode,
+    PartyB: txType === 'CustomerBuyGoodsOnline' && tillNumber ? tillNumber : shortcode,
     PhoneNumber: msisdn,
     CallBackURL: process.env.MPESA_CALLBACK_URL!,
     AccountReference: params.accountReference.slice(0, 12),

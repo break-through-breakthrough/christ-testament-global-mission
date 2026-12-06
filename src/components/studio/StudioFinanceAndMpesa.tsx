@@ -45,7 +45,7 @@ export function StudioFinanceMpesaImpact({
     amount_kes: '',
     event_id: '',
     project_id: '',
-    payment_method: 'M-Pesa Paybill',
+    payment_method: 'M-Pesa Till Number',
     reference: '',
     verified: true,
     remarks: '',

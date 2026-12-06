@@ -159,6 +159,12 @@ const JSONB_COLUMNS = new Set([
   'progress_reports',
 ]);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(val: unknown): boolean {
+  return UUID_RE.test(String(val || ''));
+}
+
 function normalizeValue(key: string, val: unknown): { value: unknown; cast: string } {
   if (JSONB_COLUMNS.has(key)) {
     return { value: JSON.stringify(val ?? []), cast: '::jsonb' };
@@ -277,6 +283,39 @@ export async function PATCH(request: Request) {
     const dataObj: Record<string, unknown> =
       table === 'organization_settings' ? { ...payload, updated_at: new Date().toISOString() } : payload;
 
+    // Fallback items (e.g. "bl-3", "auto-sc-...", "brochure-sc-...") aren't UUIDs yet: insert them into Neon cleanly
+    if (table !== 'organization_settings' && !isUuid(targetId)) {
+      const actorUuid = getActorUuid(auth.profile);
+      const insertObj: Record<string, unknown> = { ...dataObj };
+      if (allowedCols.has('created_by') && insertObj.created_by === undefined) {
+        insertObj.created_by = actorUuid;
+      }
+      const cols: string[] = [];
+      const placeholders: string[] = [];
+      const insertParams: unknown[] = [];
+      for (const [k, v] of Object.entries(insertObj)) {
+        if (!allowedCols.has(k) || v === undefined) continue;
+        const norm = normalizeValue(k, v);
+        insertParams.push(norm.value);
+        cols.push(k);
+        placeholders.push(`$${insertParams.length}${norm.cast}`);
+      }
+      if (cols.length === 0) {
+        return NextResponse.json({ error: 'No valid fields provided.' }, { status: 400 });
+      }
+      const inserted = await dbQueryOne(
+        `insert into public.${table} (${cols.join(', ')}) values (${placeholders.join(', ')}) returning *`,
+        insertParams
+      );
+      await writeAuditLog({
+        actor: auth.profile,
+        action: `${table.toUpperCase()}_PERSISTED_FROM_FALLBACK`,
+        targetTable: table,
+        targetId: String(inserted?.id || ''),
+      });
+      return NextResponse.json({ item: inserted });
+    }
+
     const sets: string[] = [];
     const params: unknown[] = [];
 
@@ -342,6 +381,10 @@ export async function DELETE(request: Request) {
       { error: 'Only the Manager or a permitted leader can delete existing records.' },
       { status: 403 }
     );
+  }
+
+  if (!isUuid(id)) {
+    return NextResponse.json({ ok: true });
   }
 
   await dbQuery(`delete from public.${table} where id = $1`, [id]);

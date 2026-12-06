@@ -24,7 +24,7 @@ export default function GivingPage() {
 
   const [category, setCategory] = useState('Missions');
   const [projectId, setProjectId] = useState('');
-  const [paymentChannel, setPaymentChannel] = useState('M-Pesa Paybill');
+  const [paymentChannel, setPaymentChannel] = useState('M-Pesa Till Number');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [amountKes, setAmountKes] = useState('');
   const [manualReceipt, setManualReceipt] = useState('');
@@ -128,29 +128,32 @@ export default function GivingPage() {
           </p>
         </div>
 
-        {/* Official Configured Channels */}
+        {/* Official Configured Channels (Till Primary) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          <div className="ctgm-surface border rounded p-5 space-y-2">
+          <div className="ctgm-surface border-2 rounded p-5 space-y-2" style={{ borderColor: 'var(--ctgm-accent)' }}>
             <div className="text-xs uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-              M-Pesa Paybill
+              M-Pesa Buy Goods Till Number
             </div>
             <div className="font-mono-data text-2xl font-semibold">
-              {mpesa.paybill_number || 'Not configured yet'}
+              {mpesa.till_number || 'Set Till Number in Studio'}
             </div>
             <div className="text-xs ctgm-muted">
-              Account: <span className="font-mono-data">{mpesa.paybill_account_label || 'Configured by Treasurer'}</span>
+              Till Name: {mpesa.till_name || organization.name}
+            </div>
+            <div className="text-[11px] ctgm-muted pt-1">
+              Go to M-Pesa → Lipa na M-Pesa → Buy Goods &amp; Services → Enter Till Number above.
             </div>
           </div>
 
           <div className="ctgm-surface border rounded p-5 space-y-2">
             <div className="text-xs uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-              M-Pesa Buy Goods Till
+              Alternative Channel / Paybill
             </div>
-            <div className="font-mono-data text-2xl font-semibold">
-              {mpesa.till_number || 'Not configured yet'}
+            <div className="font-mono-data text-xl font-semibold">
+              {mpesa.paybill_number || 'Buy Goods Till Used'}
             </div>
             <div className="text-xs ctgm-muted">
-              Till Name: {mpesa.till_name || organization.name}
+              Reference: <span className="font-mono-data">{mpesa.paybill_account_label || 'Missions / Offering'}</span>
             </div>
           </div>
 
@@ -167,7 +170,7 @@ export default function GivingPage() {
               </div>
             ) : (
               <div className="text-xs ctgm-muted">
-                For further payment assistance, use the official Contact for Further Information number on About & Contact.
+                For further payment assistance, use the official Contact for Further Information number on About &amp; Contact.
               </div>
             )}
           </div>
@@ -209,8 +212,8 @@ export default function GivingPage() {
                   onChange={(e) => setPaymentChannel(e.target.value)}
                   className="w-full px-3 py-2 rounded border ctgm-surface text-xs"
                 >
-                  <option>M-Pesa Paybill</option>
                   <option>M-Pesa Till Number</option>
+                  <option>M-Pesa Paybill</option>
                   <option>Treasurer Designated Channel</option>
                 </select>
               </div>

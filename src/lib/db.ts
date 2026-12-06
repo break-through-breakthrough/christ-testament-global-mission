@@ -411,6 +411,35 @@ const BOOTSTRAP_STATEMENTS: string[] = [
     message text not null,
     created_at timestamptz not null default now()
   )`,
+  `insert into public.leaders (full_name, official_position, hierarchy_rank, department, biography, responsibilities, approved_public_contact)
+   select v.full_name, v.official_position, v.hierarchy_rank, v.department, v.biography, v.responsibilities, v.approved_public_contact
+   from (values
+     ('Ap. Fred Nyongesa', 'Director & Arch Founder', 1, 'Executive & Missions', 'Arch Founder of Christ Testament Global Mission (started April 2022). Official contact: 0742834902 / frednyongesa26@gmail.com.', 'Arch Founder and overall Director of Christ Testament Global Mission.', '0742834902 · frednyongesa26@gmail.com'),
+     ('Daniel Wanzala', 'Chairman', 2, 'Executive Governance', null, 'Chairing leadership meetings and coordinating ministry governance.', null),
+     ('Robert Olalie', 'Assistant Chairman', 3, 'Executive Governance', null, 'Assisting the Chairman in ministry administration and coordination.', null),
+     ('Getrude Ong''weni', 'Chairlady', 4, 'Executive & Fellowship', null, 'Leading fellowship coordination and women ministry leadership.', null),
+     ('Polyne Nekesa', 'Assistant Chairlady', 5, 'Executive & Fellowship', null, 'Supporting fellowship leadership and outreach care.', null),
+     ('Mercy Makokha', 'Secretary', 6, 'Secretariat', null, 'Maintaining official ministry records, minutes, and correspondence.', null),
+     ('Gracia Bandi', 'Assistant Secretary', 7, 'Secretariat', null, 'Assisting with ministry documentation and attendance registers.', null),
+     ('Joy Kweyu', 'Treasurer', 8, 'Finance & Stewardship', null, 'Custodian of ministry collections, expenditure accountability, and stewardship.', null),
+     ('Roy Kipyegon', 'Assistant Treasurer', 9, 'Finance & Stewardship', null, 'Assisting the Treasurer in financial verification and reporting.', null),
+     ('Brian Nerima', 'Organizing Secretary', 10, 'Events & Coordination', null, 'Planning and organizing crusades, conferences, and ministry gatherings.', null),
+     ('Vivian Pamba', 'Assistant Organizing Secretary', 11, 'Events & Coordination', null, 'Supporting event logistics and program scheduling.', null),
+     ('Gloria Bandi', 'Mission Coordinator', 12, 'Missions & Evangelism', null, 'Coordinating evangelistic outreaches and mission deployments.', null),
+     ('Paul Mwakha', 'Assistant Mission Coordinator', 13, 'Missions & Evangelism', null, 'Supporting field evangelism and follow-up of new converts.', null),
+     ('Jack Otieno', 'Praise & Worship Coordinator', 14, 'Praise and Worship', null, 'Leading the Praise and Worship department and worship teams.', null),
+     ('Prudence Shalom', 'Assistant Praise & Worship', 15, 'Praise and Worship', null, 'Assisting worship coordination and choir preparation.', null),
+     ('Janes Mng''oni', 'Intercessor', 16, 'Prayer & Intercession', null, 'Leading the intercessory prayer pillar and prayer watches.', null),
+     ('Lois Masitsa', 'Assistant Intercessor', 17, 'Prayer & Intercession', null, 'Supporting intercessory prayer meetings and prayer care.', null),
+     ('Rashid Jomo', 'Instrumentalist', 18, 'Praise and Worship', null, 'Serving on worship instruments and musical accompaniment.', null),
+     ('Euphemia Pamba', 'Hospitality', 19, 'Hospitality & Care', null, 'Leading hospitality, welcoming visitors, and Love & Care ministry.', null),
+     ('Ivon Inyangala', 'Usher', 20, 'Ushering & Protocol', null, 'Coordinating order, welcoming congregation, and service protocol.', null),
+     ('Savior Ogara', 'Assistant Usher', 21, 'Ushering & Protocol', null, 'Assisting ushering team during fellowships and crusades.', null),
+     ('Silvanus Owino', 'Media Lead', 22, 'Media & Communications', null, 'Overseeing ministry photography, broadcasts, and online platforms.', null),
+     ('Caleb Owino', 'Assistant Media', 23, 'Media & Communications', null, 'Assisting media production, livestreams, and digital outreach.', null),
+     ('Sabastian Musumba', 'Welfare', 24, 'Welfare & Compassion', null, 'Coordinating benevolence, Love & Care, and member welfare support.', null)
+   ) as v(full_name, official_position, hierarchy_rank, department, biography, responsibilities, approved_public_contact)
+   where not exists (select 1 from public.leaders)`,
 ];
 
 export async function ensureDbSchema(): Promise<void> {
@@ -424,6 +453,7 @@ export async function ensureDbSchema(): Promise<void> {
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'is_published')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'leadership_minutes')
           and exists(select 1 from public.role_permissions where role = 'administrator' and permissions ? 'impact.manage' and permissions ? 'mpesa.manage')
+          and exists(select 1 from public.leaders)
         ) as exists`
       );
       if (check.rows[0]?.exists) return;
