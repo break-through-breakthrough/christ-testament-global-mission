@@ -154,7 +154,7 @@ export async function sendMinistryNotification(params: {
      where ps.is_active = true
        and ($1 <> 'individual' or ps.user_id = $2)
        and ($1 <> 'members' or ps.user_id is not null)
-       and ($1 <> 'leaders' or up.role in ('super_admin','super_administrator','administrator','manager','general_secretary','treasurer','pastor_minister','department_leader','authorized_editor'))`,
+       and ($1 <> 'leaders' or up.role in ('super_administrator','administrator','general_secretary','treasurer','pastor_minister','department_leader','authorized_editor'))`,
     [audience, params.recipientUserId || null]
   );
 

@@ -13,10 +13,8 @@ create table if not exists public.user_profiles (
   password_hash text,
   avatar_url text,
   role text not null default 'viewer' check (role in (
-    'super_admin',
     'super_administrator',
     'administrator',
-    'manager',
     'general_secretary',
     'treasurer',
     'pastor_minister',

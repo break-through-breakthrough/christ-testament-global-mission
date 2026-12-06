@@ -5,14 +5,9 @@ import { Clock, RotateCcw, Search, ShieldAlert, UserCheck, Users } from 'lucide-
 import { usePortal } from '@/components/PortalContext';
 import {
   DEFAULT_ROLE_PERMISSIONS,
-  DESIGNATED_SUPER_ADMIN_EMAIL,
   RESTRICTED_TEMPORARY_PERMISSIONS,
   ROLE_LABELS,
   hasPermission,
-  isAdminRole,
-  isManagerRole,
-  isSuperAdminAccount,
-  isSuperAdminRole,
 } from '@/lib/permissions';
 import type { AuditLogItem, RoleName, UserProfile } from '@/lib/types';
 
@@ -65,11 +60,7 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
   const [isTempMode, setIsTempMode] = useState(false);
   const [tempStartAt, setTempStartAt] = useState('');
   const [tempExpiresAt, setTempExpiresAt] = useState('');
-  const [confirmSuperAdmin, setConfirmSuperAdmin] = useState(false);
   const [saving, setSaving] = useState(false);
-
-  const actorIsSuperAdmin = isSuperAdminAccount(user);
-  const actorIsManagerOnly = isManagerRole(user?.role) || user?.id === 'manager-quick-pin';
 
   const loadUsers = useCallback(async () => {
     if (!hasPermission(user, 'users.manage')) return;
@@ -115,9 +106,8 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
     setEditRole(target.role);
     setEditPerms(target.custom_permissions || []);
     setEditDepartment(target.department || '');
-    setConfirmSuperAdmin(false);
     const hasTemp = Boolean(target.role_temp_expires_at);
-    setIsTempMode(hasTemp || actorIsManagerOnly);
+    setIsTempMode(hasTemp);
     const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     const defaultExpLocal = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 - new Date().getTimezoneOffset() * 60000)
       .toISOString()
@@ -152,7 +142,6 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
           ? editPerms.filter((p) => !RESTRICTED_TEMPORARY_PERMISSIONS.has(p))
           : editPerms,
         isTemporary: isTempMode,
-        confirmSuperAdminAppointment: isSuperAdminRole(editRole) ? confirmSuperAdmin : false,
         tempStartAt: isTempMode && tempStartAt ? new Date(tempStartAt).toISOString() : undefined,
         tempExpiresAt: isTempMode && tempExpiresAt ? new Date(tempExpiresAt).toISOString() : undefined,
       };
@@ -276,12 +265,7 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--ctgm-border)' }}>
               {filteredUsers.map((u) => {
-                const isDesignatedOwner = u.email.trim().toLowerCase() === DESIGNATED_SUPER_ADMIN_EMAIL;
-                const targetIsSuper = isSuperAdminRole(u.role) || isDesignatedOwner || Boolean(u.is_protected);
-                const isProtectedFromActor =
-                  isDesignatedOwner ||
-                  (targetIsSuper && !actorIsSuperAdmin) ||
-                  (actorIsManagerOnly && (isAdminRole(u.role) || u.role === 'manager'));
+                const isPrimaryProtected = u.role === 'super_administrator' && user?.role !== 'super_administrator';
                 const isSelf = u.id === user?.id;
                 const hasTemp = Boolean(u.role_temp_expires_at);
                 return (
@@ -289,11 +273,6 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                     <td className="py-2.5 pr-3">
                       <div className="font-semibold">{u.full_name}</div>
                       <div className="font-mono-data text-[11px] ctgm-muted">{u.email}</div>
-                      {isDesignatedOwner && (
-                        <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-semibold">
-                          Permanent Designated Super Admin
-                        </span>
-                      )}
                     </td>
                     <td className="py-2.5 pr-3">
                       <div className="font-semibold">{ROLE_LABELS[u.role] || u.role}</div>
@@ -319,7 +298,7 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"
-                          disabled={isProtectedFromActor || isSelf}
+                          disabled={isPrimaryProtected || isSelf}
                           checked={u.is_active}
                           onChange={async (e) => {
                             const checked = e.target.checked;
@@ -344,11 +323,11 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                       <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
-                          disabled={isProtectedFromActor}
+                          disabled={isPrimaryProtected}
                           onClick={() => openEditor(u)}
                           className="px-2.5 py-1 rounded border text-[11px] font-semibold cursor-pointer disabled:opacity-40"
                         >
-                          {isProtectedFromActor ? 'Protected' : 'Manage Role'}
+                          Manage Role
                         </button>
                         {hasTemp && (
                           <button
@@ -401,14 +380,7 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                   className="w-full px-3 py-2 rounded border ctgm-surface text-xs"
                 >
                   {(Object.keys(ROLE_LABELS) as RoleName[])
-                    .filter((r) => {
-                      if (r === 'super_administrator') return false;
-                      if (isTempMode && isSuperAdminRole(r)) return false;
-                      if (r === 'super_admin' || r === 'administrator' || r === 'manager') {
-                        return actorIsSuperAdmin;
-                      }
-                      return true;
-                    })
+                    .filter((r) => !isTempMode || r !== 'super_administrator')
                     .map((r) => (
                       <option key={r} value={r}>
                         {ROLE_LABELS[r]}
@@ -498,21 +470,6 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                 })}
               </div>
             </div>
-
-            {isSuperAdminRole(editRole) && (
-              <label className="flex items-start gap-2 p-3 rounded border border-red-300 bg-red-50 text-red-900 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={confirmSuperAdmin}
-                  onChange={(e) => setConfirmSuperAdmin(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  <strong>Confirm Super Administrator Appointment:</strong> I explicitly confirm granting full platform
-                  governance, security controls, and administrator management to {editingUser.email}.
-                </span>
-              </label>
-            )}
 
             <div className="flex flex-wrap justify-between gap-2 pt-2">
               {editingUser.role_temp_expires_at ? (

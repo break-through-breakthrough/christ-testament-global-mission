@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { usePortal } from './PortalContext';
 import { MinistryLogo } from './MinistryLogo';
-import { ROLE_LABELS, isSuperAdminRole } from '@/lib/permissions';
+import { ROLE_LABELS } from '@/lib/permissions';
 import type { RoleName } from '@/lib/types';
 
 export function AuthDialog({
@@ -103,22 +103,11 @@ export function AuthDialog({
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Registration failed.');
-        if (data.requiresVerification) {
-          setNotice(data.message || 'Check your email to verify your account before signing in.');
-          return;
-        }
         await refresh();
         onClose();
       } else {
-        const res = await fetch('/api/auth/recovery', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'request_reset', email }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Unable to request password reset.');
         setNotice(
-          data.message || 'Password recovery instructions sent to your registered email address.'
+          'To reset an email account password, sign in and update it in Profile & My Notes or contact a Senior Administrator to update your access.'
         );
       }
     } catch (err) {
@@ -325,7 +314,7 @@ export function AuthDialog({
                           className="w-full px-3 py-2 rounded border ctgm-surface text-xs"
                         >
                           {(Object.keys(ROLE_LABELS) as RoleName[])
-                            .filter((r) => r !== 'viewer' && !isSuperAdminRole(r))
+                            .filter((r) => r !== 'viewer')
                             .map((r) => (
                               <option key={r} value={r}>
                                 {ROLE_LABELS[r]}

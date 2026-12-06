@@ -2,13 +2,26 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { SESSION_COOKIE, getSessionUserProfile, signSessionToken, writeAuditLog } from '@/lib/auth-server';
-import { DESIGNATED_SUPER_ADMIN_EMAIL } from '@/lib/permissions';
-import {
-  findNeonAuthUserByEmail,
-  getNeonAuthBaseUrl,
-  reconcileDesignatedSuperAdmin,
-  signInNeonAuth,
-} from '@/lib/neon-auth';
+
+async function verifyWithNeonAuth(email: string, password: string): Promise<{ name?: string; id?: string } | null> {
+  const baseUrl = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/+$/, '');
+  if (!baseUrl) return null;
+  try {
+    const res = await fetch(`${baseUrl}/sign-in/email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    return {
+      name: data?.user?.name ? String(data.user.name) : undefined,
+      id: data?.user?.id ? String(data.user.id) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
@@ -27,20 +40,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Email and password are required.' }, { status: 400 });
     }
 
-    const neonSignIn = await signInNeonAuth({ email, password });
-    const neonDbRecord = await findNeonAuthUserByEmail(email);
-    const neonIdentity = neonSignIn.user || neonDbRecord;
-
-    if (neonSignIn.unverified && email === DESIGNATED_SUPER_ADMIN_EMAIL) {
-      return NextResponse.json(
-        {
-          error:
-            'Please verify christtestamentglobalmission@gmail.com using the verification link sent by Neon Auth before signing in.',
-        },
-        { status: 403 }
-      );
-    }
-
     let user = await dbQueryOne<{
       id: string;
       email: string;
@@ -48,51 +47,38 @@ export async function POST(request: Request) {
       role: string;
       password_hash: string | null;
       is_active: boolean;
-      email_verified: boolean;
-      neon_auth_user_id: string | null;
     }>(
-      `select id, email, full_name, role, password_hash, is_active,
-              coalesce(email_verified, false) as email_verified, neon_auth_user_id
+      `select id, email, full_name, role, password_hash, is_active
        from public.user_profiles
        where lower(trim(email)) = $1
        limit 1`,
       [email]
     );
 
-    if (!user && neonSignIn.user) {
-      const hash = await bcrypt.hash(password, 12);
-      const isDesignatedVerified =
-        email === DESIGNATED_SUPER_ADMIN_EMAIL && Boolean(neonSignIn.user.emailVerified);
-      user = await dbQueryOne<{
-        id: string;
-        email: string;
-        full_name: string;
-        role: string;
-        password_hash: string | null;
-        is_active: boolean;
-        email_verified: boolean;
-        neon_auth_user_id: string | null;
-      }>(
-        `insert into public.user_profiles
-           (full_name, email, password_hash, role, position_title, neon_auth_user_id, email_verified, is_protected)
-         values ($1, $2, $3, $4, $5, $6, $7, $8)
-         returning id, email, full_name, role, password_hash, is_active, email_verified, neon_auth_user_id`,
-        [
-          neonSignIn.user.name || email.split('@')[0],
-          email,
-          hash,
-          isDesignatedVerified ? 'super_admin' : 'viewer',
-          isDesignatedVerified ? 'Permanent Super Administrator' : 'Registered Member',
-          neonSignIn.user.id,
-          Boolean(neonSignIn.user.emailVerified),
-          isDesignatedVerified,
-        ]
-      );
+    if (!user) {
+      // Check Neon Auth if configured and sync profile automatically
+      const neonAuthUser = await verifyWithNeonAuth(email, password);
+      if (neonAuthUser) {
+        const hash = await bcrypt.hash(password, 12);
+        user = await dbQueryOne<{
+          id: string;
+          email: string;
+          full_name: string;
+          role: string;
+          password_hash: string | null;
+          is_active: boolean;
+        }>(
+          `insert into public.user_profiles (full_name, email, password_hash, role, position_title)
+           values ($1, $2, $3, 'viewer', 'Registered Member')
+           returning id, email, full_name, role, password_hash, is_active`,
+          [neonAuthUser.name || email.split('@')[0], email, hash]
+        );
+      }
     }
 
     if (!user) {
       return NextResponse.json(
-        { error: 'Invalid email or password. If you are a new member, click Register for Free first.' },
+        { error: 'Invalid email or password. If you are a new member, click Register first to create your account.' },
         { status: 401 }
       );
     }
@@ -101,62 +87,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'This account has been deactivated by administration.' }, { status: 403 });
     }
 
-    // Verify credentials against Neon Auth first when available, or local bcrypt hash
-    if (neonSignIn.user) {
-      const hash = await bcrypt.hash(password, 12);
-      await dbQuery(
-        `update public.user_profiles
-         set password_hash = $1,
-             neon_auth_user_id = coalesce($2, neon_auth_user_id),
-             email_verified = coalesce(email_verified, false) or $3,
-             updated_at = now()
-         where id = $4`,
-        [hash, neonSignIn.user.id, Boolean(neonSignIn.user.emailVerified), user.id]
-      );
-    } else if (user.password_hash) {
-      const ok = await bcrypt.compare(password, user.password_hash);
-      if (!ok) {
-        return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 });
-      }
-      if (neonIdentity) {
-        await dbQuery(
-          `update public.user_profiles
-           set neon_auth_user_id = coalesce($1, neon_auth_user_id),
-               email_verified = coalesce(email_verified, false) or $2,
-               updated_at = now()
-           where id = $3`,
-          [neonIdentity.id, Boolean(neonIdentity.emailVerified), user.id]
+    if (!user.password_hash) {
+      const neonAuthUser = await verifyWithNeonAuth(email, password);
+      if (neonAuthUser) {
+        const hash = await bcrypt.hash(password, 12);
+        await dbQuery(`update public.user_profiles set password_hash = $1 where id = $2`, [hash, user.id]);
+      } else {
+        return NextResponse.json(
+          { error: 'Account profile found without a local password. Click Register with this email to set your password.' },
+          { status: 401 }
         );
       }
     } else {
-      return NextResponse.json(
-        { error: 'Account profile found without a verified password. Use Password Reset or Register to complete setup.' },
-        { status: 401 }
-      );
-    }
-
-    const effectiveVerified =
-      Boolean(user.email_verified) ||
-      Boolean(neonIdentity?.emailVerified) ||
-      (!getNeonAuthBaseUrl() && Boolean(user.password_hash));
-
-    if (email === DESIGNATED_SUPER_ADMIN_EMAIL) {
-      const promoted = await reconcileDesignatedSuperAdmin({
-        userId: user.id,
-        email,
-        neonAuthUserId: neonIdentity?.id || user.neon_auth_user_id,
-        emailVerified: effectiveVerified,
-      });
-      if (promoted) {
-        user.role = 'super_admin';
-      } else if (!effectiveVerified) {
-        return NextResponse.json(
-          {
-            error:
-              'Verification pending: verify christtestamentglobalmission@gmail.com in Neon Auth to activate your permanent Super Administrator access.',
-          },
-          { status: 403 }
-        );
+      const ok = await bcrypt.compare(password, user.password_hash);
+      if (!ok) {
+        return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 });
       }
     }
 
@@ -189,7 +134,7 @@ export async function POST(request: Request) {
       targetId: user.id,
     });
 
-    const response = NextResponse.json({ ok: true, role: user.role });
+    const response = NextResponse.json({ ok: true });
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',
@@ -230,13 +175,6 @@ export async function PATCH(request: Request) {
     `update public.user_profiles set password_hash = $1, updated_at = now() where id = $2`,
     [hash, profile.id]
   );
-
-  await writeAuditLog({
-    actor: profile,
-    action: 'USER_PASSWORD_UPDATED',
-    targetTable: 'user_profiles',
-    targetId: profile.id,
-  });
 
   return NextResponse.json({ ok: true });
 }
