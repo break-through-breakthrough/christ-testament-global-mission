@@ -1,12 +1,20 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { PortalProvider } from '@/components/PortalContext';
+import { PwaManager } from '@/components/PwaManager';
 
 export const metadata: Metadata = {
   title: 'Christ Testament Global Mission | Official Ministry & Stewardship Portal',
   description:
     'Official website and ministry stewardship system for Christ Testament Global Mission — Daily Scriptures, Events, Missions, Sermons, and Leadership Administration.',
   manifest: '/manifest.webmanifest',
+  icons: {
+    icon: [
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
@@ -33,7 +41,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body>
-        <PortalProvider>{children}</PortalProvider>
+        <PortalProvider>
+          {children}
+          <PwaManager />
+        </PortalProvider>
       </body>
     </html>
   );

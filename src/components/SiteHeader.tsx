@@ -156,6 +156,16 @@ export function SiteHeader() {
               >
                 Leadership Management Studio
               </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  window.dispatchEvent(new Event('ctgm:open-install'));
+                }}
+                className="text-left px-3 py-2.5 rounded text-sm font-medium text-slate-200 cursor-pointer"
+              >
+                Install Phone App
+              </button>
             </div>
           </div>
         )}

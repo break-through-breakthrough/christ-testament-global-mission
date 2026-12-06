@@ -1,17 +1,59 @@
 {
+  "id": "/",
   "name": "Christ Testament Global Mission",
   "short_name": "CTGM",
   "description": "Official Ministry Website & Integrated Leadership Management System for Christ Testament Global Mission",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#FAF9F6",
   "theme_color": "#161E2E",
   "orientation": "any",
+  "categories": ["religion", "lifestyle", "productivity"],
   "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Today's Scripture",
+      "short_name": "Scriptures",
+      "url": "/scriptures",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Upcoming Events",
+      "short_name": "Events",
+      "url": "/events",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Leadership Studio",
+      "short_name": "Studio",
+      "url": "/studio",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
