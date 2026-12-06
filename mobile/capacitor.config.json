@@ -1,0 +1,17 @@
+{
+  "appId": "org.ctgm.ministry",
+  "appName": "CTGM Ministry",
+  "webDir": "www",
+  "server": {
+    "url": "https://christ-testament-global-mission-4li.vercel.app",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": [
+      "christ-testament-global-mission-4li.vercel.app",
+      "*.vercel.app"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#161E2E"
+  }
+}
