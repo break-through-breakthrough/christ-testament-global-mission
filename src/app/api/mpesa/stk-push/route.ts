@@ -1,13 +1,10 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { initiateDarajaStkPush } from '@/lib/mpesa';
 
 export async function POST(request: Request) {
-  if (!isServerSupabaseConfigured()) {
-    return NextResponse.json(
-      { error: 'Supabase database is not configured yet.' },
-      { status: 503 }
-    );
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database is not configured yet.' }, { status: 503 });
   }
 
   try {
@@ -30,27 +27,23 @@ export async function POST(request: Request) {
       transactionDesc: 'CTGM Contribution',
     });
 
-    const admin = createAdminSupabase();
-    const { data, error } = await admin
-      .from('mpesa_transactions')
-      .insert({
-        merchant_request_id: darajaRes.merchantRequestId,
-        checkout_request_id: darajaRes.checkoutRequestId,
+    const data = await dbQueryOne(
+      `insert into public.mpesa_transactions
+         (merchant_request_id, checkout_request_id, category, payment_channel, amount_kes, phone_number, project_id, event_id, status, result_desc)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9)
+       returning id, checkout_request_id, status, amount_kes, category`,
+      [
+        darajaRes.merchantRequestId,
+        darajaRes.checkoutRequestId,
         category,
-        payment_channel: paymentChannel,
-        amount_kes: amountKes,
-        phone_number: darajaRes.msisdn,
-        project_id: projectId,
-        event_id: eventId,
-        status: 'pending',
-        result_desc: darajaRes.customerMessage,
-      })
-      .select('id, checkout_request_id, status, amount_kes, category')
-      .single();
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
+        paymentChannel,
+        amountKes,
+        darajaRes.msisdn,
+        projectId,
+        eventId,
+        darajaRes.customerMessage,
+      ]
+    );
 
     return NextResponse.json({
       transaction: data,

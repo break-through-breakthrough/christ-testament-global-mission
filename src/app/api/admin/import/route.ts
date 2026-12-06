@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
 
 type ImportTarget =
@@ -47,9 +47,9 @@ function pick(row: Record<string, unknown>, ...keys: string[]): string {
 }
 
 export async function POST(request: Request) {
-  if (!isServerSupabaseConfigured()) {
+  if (!isDatabaseConfigured()) {
     return NextResponse.json(
-      { error: 'Supabase is not configured yet. Add your Supabase environment variables in Vercel and redeploy.' },
+      { error: 'Neon database is not configured yet. Add DATABASE_URL in Vercel and redeploy.' },
       { status: 503 }
     );
   }
@@ -77,213 +77,237 @@ export async function POST(request: Request) {
 
   const actorUuid = getActorUuid(auth.profile);
   const today = new Date().toISOString().slice(0, 10);
-  const admin = createAdminSupabase();
 
   let table = '';
-  const prepared: Record<string, unknown>[] = [];
+  let insertedCount = 0;
   let skippedInvalid = 0;
+  let duplicateSkipped = 0;
 
-  if (target === 'attendance') {
-    table = 'attendance_records';
-    for (const r of rows) {
-      const participant_name = pick(r, 'participant_name', 'participant', 'full_name', 'name');
-      const church_name = pick(r, 'church_name', 'church', 'assembly');
-      const meeting_title = pick(r, 'meeting_title', 'meeting', 'event', 'service') || 'Ministry Service';
-      if (!participant_name || !church_name) {
-        skippedInvalid++;
-        continue;
+  try {
+    if (target === 'attendance') {
+      table = 'attendance_records';
+      for (const r of rows) {
+        const participant_name = pick(r, 'participant_name', 'participant', 'full_name', 'name');
+        const church_name = pick(r, 'church_name', 'church', 'assembly');
+        const meeting_title = pick(r, 'meeting_title', 'meeting', 'event', 'service') || 'Ministry Service';
+        if (!participant_name || !church_name) {
+          skippedInvalid++;
+          continue;
+        }
+        const inserted = await dbQuery<{ id: string }>(
+          `insert into public.attendance_records
+             (participant_name, church_name, church_location, phone_number, meeting_title, attendance_date, status, category, remarks, recorded_by)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+           on conflict (participant_name_normalized, meeting_title, attendance_date) do nothing
+           returning id`,
+          [
+            participant_name,
+            church_name,
+            pick(r, 'church_location', 'location') || null,
+            pick(r, 'phone_number', 'phone', 'mobile') || null,
+            meeting_title,
+            normalizeDate(pick(r, 'attendance_date', 'date'), today),
+            pick(r, 'status') || 'Present',
+            pick(r, 'category', 'group') || 'Member',
+            pick(r, 'remarks', 'notes') || null,
+            actorUuid,
+          ]
+        );
+        if (inserted.length > 0) insertedCount++;
+        else duplicateSkipped++;
       }
-      prepared.push({
-        participant_name,
-        church_name,
-        church_location: pick(r, 'church_location', 'location') || null,
-        phone_number: pick(r, 'phone_number', 'phone', 'mobile') || null,
-        meeting_title,
-        attendance_date: normalizeDate(pick(r, 'attendance_date', 'date'), today),
-        status: pick(r, 'status') || 'Present',
-        category: pick(r, 'category', 'group') || 'Member',
-        remarks: pick(r, 'remarks', 'notes') || null,
-        recorded_by: actorUuid,
-      });
-    }
-  } else if (target === 'scriptures') {
-    table = 'scriptures';
-    for (const r of rows) {
-      const bible_book = pick(r, 'bible_book', 'book');
-      const chapter_verse = pick(r, 'chapter_verse', 'reference', 'verse');
-      const scripture_text = pick(r, 'scripture_text', 'text', 'verse_text');
-      if (!bible_book || !chapter_verse || !scripture_text) {
-        skippedInvalid++;
-        continue;
+    } else if (target === 'scriptures') {
+      table = 'scriptures';
+      for (const r of rows) {
+        const bible_book = pick(r, 'bible_book', 'book');
+        const chapter_verse = pick(r, 'chapter_verse', 'reference', 'verse');
+        const scripture_text = pick(r, 'scripture_text', 'text', 'verse_text');
+        if (!bible_book || !chapter_verse || !scripture_text) {
+          skippedInvalid++;
+          continue;
+        }
+        await dbQuery(
+          `insert into public.scriptures
+             (bible_book, chapter_verse, scripture_text, translation, copyright_notice, scripture_date, reflection, is_scheduled, created_by)
+           values ($1,$2,$3,$4,$5,$6,$7,true,$8)`,
+          [
+            bible_book,
+            chapter_verse,
+            scripture_text,
+            pick(r, 'translation', 'version') || 'KJV',
+            pick(r, 'copyright_notice', 'copyright') || null,
+            normalizeDate(pick(r, 'scripture_date', 'date'), today),
+            pick(r, 'reflection', 'devotional', 'message') || null,
+            actorUuid,
+          ]
+        );
+        insertedCount++;
       }
-      prepared.push({
-        bible_book,
-        chapter_verse,
-        scripture_text,
-        translation: pick(r, 'translation', 'version') || 'KJV',
-        copyright_notice: pick(r, 'copyright_notice', 'copyright') || null,
-        scripture_date: normalizeDate(pick(r, 'scripture_date', 'date'), today),
-        reflection: pick(r, 'reflection', 'devotional', 'message') || null,
-        is_scheduled: true,
-        created_by: actorUuid,
-      });
-    }
-  } else if (target === 'events') {
-    table = 'events';
-    for (const r of rows) {
-      const title = pick(r, 'title', 'event_title', 'event_name');
-      const venue = pick(r, 'venue', 'location');
-      if (!title || !venue) {
-        skippedInvalid++;
-        continue;
+    } else if (target === 'events') {
+      table = 'events';
+      for (const r of rows) {
+        const title = pick(r, 'title', 'event_title', 'event_name');
+        const venue = pick(r, 'venue', 'location');
+        if (!title || !venue) {
+          skippedInvalid++;
+          continue;
+        }
+        const ministers = pick(r, 'participating_ministers', 'ministers')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const statusRaw = pick(r, 'status').toLowerCase();
+        const status = statusRaw === 'past' || statusRaw === 'cancelled' ? statusRaw : 'upcoming';
+        await dbQuery(
+          `insert into public.events
+             (title, theme, event_date, start_time, end_time, venue, main_speaker, participating_ministers, description, status, created_by)
+           values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11)`,
+          [
+            title,
+            pick(r, 'theme') || null,
+            normalizeDate(pick(r, 'event_date', 'date'), today),
+            pick(r, 'start_time', 'time') || null,
+            pick(r, 'end_time') || null,
+            venue,
+            pick(r, 'main_speaker', 'speaker', 'preacher') || null,
+            JSON.stringify(ministers),
+            pick(r, 'description', 'details') || null,
+            status,
+            actorUuid,
+          ]
+        );
+        insertedCount++;
       }
-      const ministers = pick(r, 'participating_ministers', 'ministers')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const statusRaw = pick(r, 'status').toLowerCase();
-      const status = statusRaw === 'past' || statusRaw === 'cancelled' ? statusRaw : 'upcoming';
-      prepared.push({
-        title,
-        theme: pick(r, 'theme') || null,
-        event_date: normalizeDate(pick(r, 'event_date', 'date'), today),
-        start_time: pick(r, 'start_time', 'time') || null,
-        end_time: pick(r, 'end_time') || null,
-        venue,
-        main_speaker: pick(r, 'main_speaker', 'speaker', 'preacher') || null,
-        participating_ministers: ministers,
-        description: pick(r, 'description', 'details') || null,
-        status,
-        created_by: actorUuid,
-      });
-    }
-  } else if (target === 'sermons') {
-    table = 'sermons';
-    for (const r of rows) {
-      const title = pick(r, 'title', 'sermon_title');
-      const preacher = pick(r, 'preacher', 'speaker', 'minister') || 'Ap. Fred Nyongesa';
-      if (!title) {
-        skippedInvalid++;
-        continue;
+    } else if (target === 'sermons') {
+      table = 'sermons';
+      for (const r of rows) {
+        const title = pick(r, 'title', 'sermon_title');
+        const preacher = pick(r, 'preacher', 'speaker', 'minister') || 'Ap. Fred Nyongesa';
+        if (!title) {
+          skippedInvalid++;
+          continue;
+        }
+        await dbQuery(
+          `insert into public.sermons
+             (title, preacher, sermon_date, bible_reference, description, sermon_notes, youtube_url, facebook_url, category, created_by)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            title,
+            preacher,
+            normalizeDate(pick(r, 'sermon_date', 'date'), today),
+            pick(r, 'bible_reference', 'scripture', 'reference') || null,
+            pick(r, 'description', 'summary') || null,
+            pick(r, 'sermon_notes', 'notes', 'outline') || null,
+            pick(r, 'youtube_url', 'youtube') || null,
+            pick(r, 'facebook_url', 'facebook') || null,
+            pick(r, 'category', 'topic') || 'General',
+            actorUuid,
+          ]
+        );
+        insertedCount++;
       }
-      prepared.push({
-        title,
-        preacher,
-        sermon_date: normalizeDate(pick(r, 'sermon_date', 'date'), today),
-        bible_reference: pick(r, 'bible_reference', 'scripture', 'reference') || null,
-        description: pick(r, 'description', 'summary') || null,
-        sermon_notes: pick(r, 'sermon_notes', 'notes', 'outline') || null,
-        youtube_url: pick(r, 'youtube_url', 'youtube') || null,
-        facebook_url: pick(r, 'facebook_url', 'facebook') || null,
-        category: pick(r, 'category', 'topic') || 'General',
-        created_by: actorUuid,
-      });
-    }
-  } else if (target === 'collections') {
-    table = 'financial_collections';
-    for (const r of rows) {
-      const amount_kes = Number(pick(r, 'amount_kes', 'amount', 'kes'));
-      const category = pick(r, 'category', 'type') || 'Offerings';
-      const payment_method = pick(r, 'payment_method', 'method', 'channel') || 'M-Pesa Paybill';
-      const reference = pick(r, 'reference', 'receipt', 'mpesa_code') || `IMP-${Date.now()}`;
-      if (!Number.isFinite(amount_kes) || amount_kes <= 0) {
-        skippedInvalid++;
-        continue;
+    } else if (target === 'collections') {
+      table = 'financial_collections';
+      for (const r of rows) {
+        const amount_kes = Number(pick(r, 'amount_kes', 'amount', 'kes'));
+        if (!Number.isFinite(amount_kes) || amount_kes <= 0) {
+          skippedInvalid++;
+          continue;
+        }
+        await dbQuery(
+          `insert into public.financial_collections
+             (collection_date, category, amount_kes, payment_method, reference, treasurer_responsible, verified, remarks, created_by)
+           values ($1,$2,$3,$4,$5,$6,true,$7,$8)`,
+          [
+            normalizeDate(pick(r, 'collection_date', 'date'), today),
+            pick(r, 'category', 'type') || 'Offerings',
+            amount_kes,
+            pick(r, 'payment_method', 'method', 'channel') || 'M-Pesa Paybill',
+            pick(r, 'reference', 'receipt', 'mpesa_code') || `IMP-${Date.now()}`,
+            pick(r, 'treasurer_responsible', 'treasurer') || auth.profile.full_name,
+            pick(r, 'remarks', 'notes') || null,
+            actorUuid,
+          ]
+        );
+        insertedCount++;
       }
-      prepared.push({
-        collection_date: normalizeDate(pick(r, 'collection_date', 'date'), today),
-        category,
-        amount_kes,
-        payment_method,
-        reference,
-        treasurer_responsible: pick(r, 'treasurer_responsible', 'treasurer') || auth.profile.full_name,
-        verified: true,
-        remarks: pick(r, 'remarks', 'notes') || null,
-        created_by: actorUuid,
-      });
-    }
-  } else if (target === 'impact') {
-    table = 'ministry_impact';
-    for (const r of rows) {
-      const rawType = pick(r, 'record_type', 'type').toLowerCase();
-      const record_type = rawType.includes('bap') ? 'baptism' : 'salvation';
-      const location = pick(r, 'location', 'place', 'church');
-      const count = Number(pick(r, 'count', 'number', 'total') || 1);
-      if (!location || !Number.isFinite(count) || count <= 0) {
-        skippedInvalid++;
-        continue;
+    } else if (target === 'impact') {
+      table = 'ministry_impact';
+      for (const r of rows) {
+        const rawType = pick(r, 'record_type', 'type').toLowerCase();
+        const record_type = rawType.includes('bap') ? 'baptism' : 'salvation';
+        const location = pick(r, 'location', 'place', 'church');
+        const count = Number(pick(r, 'count', 'number', 'total') || 1);
+        if (!location || !Number.isFinite(count) || count <= 0) {
+          skippedInvalid++;
+          continue;
+        }
+        await dbQuery(
+          `insert into public.ministry_impact
+             (record_type, record_date, location, count, minister_responsible, follow_up_progress, approved_for_aggregate, created_by)
+           values ($1,$2,$3,$4,$5,$6,true,$7)`,
+          [
+            record_type,
+            normalizeDate(pick(r, 'record_date', 'date'), today),
+            location,
+            count,
+            pick(r, 'minister_responsible', 'minister', 'pastor') || null,
+            pick(r, 'follow_up_progress', 'followup') || null,
+            actorUuid,
+          ]
+        );
+        insertedCount++;
       }
-      prepared.push({
-        record_type,
-        record_date: normalizeDate(pick(r, 'record_date', 'date'), today),
-        location,
-        count,
-        minister_responsible: pick(r, 'minister_responsible', 'minister', 'pastor') || null,
-        follow_up_progress: pick(r, 'follow_up_progress', 'followup') || null,
-        approved_for_aggregate: true,
-        created_by: actorUuid,
-      });
-    }
-  } else if (target === 'leaders') {
-    table = 'leaders';
-    for (const r of rows) {
-      const full_name = pick(r, 'full_name', 'name');
-      const official_position = pick(r, 'official_position', 'position', 'title', 'role');
-      const department = pick(r, 'department', 'group') || 'General Ministry';
-      if (!full_name || !official_position) {
-        skippedInvalid++;
-        continue;
+    } else if (target === 'leaders') {
+      table = 'leaders';
+      for (const r of rows) {
+        const full_name = pick(r, 'full_name', 'name');
+        const official_position = pick(r, 'official_position', 'position', 'title', 'role');
+        if (!full_name || !official_position) {
+          skippedInvalid++;
+          continue;
+        }
+        await dbQuery(
+          `insert into public.leaders
+             (full_name, official_position, department, hierarchy_rank, biography, responsibilities, approved_public_contact)
+           values ($1,$2,$3,$4,$5,$6,$7)`,
+          [
+            full_name,
+            official_position,
+            pick(r, 'department', 'group') || 'General Ministry',
+            Number(pick(r, 'hierarchy_rank', 'rank') || 10),
+            pick(r, 'biography', 'bio') || null,
+            pick(r, 'responsibilities') || null,
+            pick(r, 'approved_public_contact', 'contact') || null,
+          ]
+        );
+        insertedCount++;
       }
-      prepared.push({
-        full_name,
-        official_position,
-        department,
-        hierarchy_rank: Number(pick(r, 'hierarchy_rank', 'rank') || 10),
-        biography: pick(r, 'biography', 'bio') || null,
-        responsibilities: pick(r, 'responsibilities') || null,
-        approved_public_contact: pick(r, 'approved_public_contact', 'contact') || null,
-      });
     }
-  }
 
-  if (prepared.length === 0) {
+    if (insertedCount === 0 && duplicateSkipped === 0) {
+      return NextResponse.json(
+        { error: 'No valid rows matched the required columns. Download the Sample Excel Template to check column names.' },
+        { status: 400 }
+      );
+    }
+
+    await writeAuditLog({
+      actor: auth.profile,
+      action: `EXCEL_BULK_IMPORT_${target.toUpperCase()}`,
+      targetTable: table,
+      details: { inserted: insertedCount, skippedInvalid, duplicateSkipped },
+    });
+
+    return NextResponse.json({
+      inserted: insertedCount,
+      skippedInvalid,
+      duplicateSkipped,
+    });
+  } catch (err) {
     return NextResponse.json(
-      { error: 'No valid rows matched the required columns. Download the Sample Excel Template to verify column names.' },
+      { error: err instanceof Error ? err.message : 'Excel import failed.' },
       { status: 400 }
     );
   }
-
-  let insertedCount = 0;
-  let duplicateSkipped = 0;
-
-  // Insert in chunks of 100; if attendance duplicate occurs, fall back per row
-  for (let i = 0; i < prepared.length; i += 100) {
-    const chunk = prepared.slice(i, i + 100);
-    const { error } = await admin.from(table).insert(chunk);
-    if (!error) {
-      insertedCount += chunk.length;
-    } else if (target === 'attendance' && error.code === '23505') {
-      for (const single of chunk) {
-        const { error: singleErr } = await admin.from(table).insert(single);
-        if (!singleErr) insertedCount++;
-        else if (singleErr.code === '23505') duplicateSkipped++;
-        else return NextResponse.json({ error: singleErr.message }, { status: 400 });
-      }
-    } else {
-      return NextResponse.json({ error: error.message }, { status: 400 });
-    }
-  }
-
-  await writeAuditLog({
-    actor: auth.profile,
-    action: `EXCEL_BULK_IMPORT_${target.toUpperCase()}`,
-    targetTable: table,
-    details: { inserted: insertedCount, skippedInvalid, duplicateSkipped },
-  });
-
-  return NextResponse.json({
-    inserted: insertedCount,
-    skippedInvalid,
-    duplicateSkipped,
-  });
 }

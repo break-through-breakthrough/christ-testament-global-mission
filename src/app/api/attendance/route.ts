@@ -1,45 +1,61 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, getSessionUserProfile, requirePermission, writeAuditLog } from '@/lib/auth-server';
 import { canRectifyExisting, hasPermission } from '@/lib/permissions';
 
 export async function GET(request: Request) {
-  if (!isServerSupabaseConfigured()) {
+  if (!isDatabaseConfigured()) {
     return NextResponse.json({ records: [] });
   }
+
   const profile = await getSessionUserProfile();
   const canViewPhones = hasPermission(profile, 'attendance.view_phones');
   const { searchParams } = new URL(request.url);
 
   const date = searchParams.get('date');
-  const month = searchParams.get('month'); // YYYY-MM
-  const year = searchParams.get('year'); // YYYY
+  const month = searchParams.get('month');
+  const year = searchParams.get('year');
   const church = searchParams.get('church');
   const eventId = searchParams.get('eventId');
   const q = searchParams.get('q')?.trim().toLowerCase();
 
-  const admin = createAdminSupabase();
-  let query = admin
-    .from(canViewPhones ? 'attendance_records' : 'public_attendance_view')
-    .select('*')
-    .order('attendance_date', { ascending: false });
+  const where: string[] = [];
+  const params: unknown[] = [];
 
-  if (date) query = query.eq('attendance_date', date);
-  if (month) query = query.gte('attendance_date', `${month}-01`).lte('attendance_date', `${month}-31`);
-  if (year) query = query.gte('attendance_date', `${year}-01-01`).lte('attendance_date', `${year}-12-31`);
-  if (church) query = query.ilike('church_name', `%${church}%`);
-  if (eventId) query = query.eq('event_id', eventId);
+  if (date) {
+    params.push(date);
+    where.push(`attendance_date = $${params.length}`);
+  }
+  if (month) {
+    params.push(`${month}-01`, `${month}-31`);
+    where.push(`attendance_date >= $${params.length - 1} and attendance_date <= $${params.length}`);
+  }
+  if (year) {
+    params.push(`${year}-01-01`, `${year}-12-31`);
+    where.push(`attendance_date >= $${params.length - 1} and attendance_date <= $${params.length}`);
+  }
+  if (church) {
+    params.push(`%${church}%`);
+    where.push(`church_name ilike $${params.length}`);
+  }
+  if (eventId) {
+    params.push(eventId);
+    where.push(`event_id = $${params.length}`);
+  }
 
-  const { data, error } = await query.limit(500);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const table = canViewPhones ? 'public.attendance_records' : 'public.public_attendance_view';
+  const sqlWhere = where.length > 0 ? `where ${where.join(' and ')}` : '';
+  let records = await dbQuery<Record<string, unknown>>(
+    `select * from ${table} ${sqlWhere} order by attendance_date desc limit 500`,
+    params
+  );
 
-  let records = data || [];
   if (q) {
     records = records.filter(
       (r) =>
-        r.participant_name?.toLowerCase().includes(q) ||
-        r.church_name?.toLowerCase().includes(q) ||
-        r.meeting_title?.toLowerCase().includes(q)
+        String(r.participant_name || '').toLowerCase().includes(q) ||
+        String(r.church_name || '').toLowerCase().includes(q) ||
+        String(r.meeting_title || '').toLowerCase().includes(q)
     );
   }
 
@@ -47,6 +63,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
+
   const auth = await requirePermission('attendance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
@@ -63,47 +83,53 @@ export async function POST(request: Request) {
     );
   }
 
-  const admin = createAdminSupabase();
-  const { data, error } = await admin
-    .from('attendance_records')
-    .insert({
-      participant_name: participantName,
-      church_name: churchName,
-      church_location: body.church_location || null,
-      phone_number: body.phone_number || null,
-      event_id: body.event_id || null,
-      meeting_title: meetingTitle,
-      attendance_date: attendanceDate,
-      status: body.status || 'Present',
-      category: body.category || 'Member',
-      remarks: body.remarks || null,
-      recorded_by: getActorUuid(auth.profile),
-    })
-    .select('*')
-    .single();
+  try {
+    const data = await dbQueryOne<{ id: string }>(
+      `insert into public.attendance_records
+         (participant_name, church_name, church_location, phone_number, event_id, meeting_title, attendance_date, status, category, remarks, recorded_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       returning *`,
+      [
+        participantName,
+        churchName,
+        body.church_location || null,
+        body.phone_number || null,
+        body.event_id || null,
+        meetingTitle,
+        attendanceDate,
+        body.status || 'Present',
+        body.category || 'Member',
+        body.remarks || null,
+        getActorUuid(auth.profile),
+      ]
+    );
 
-  if (error) {
-    if (error.code === '23505') {
+    await writeAuditLog({
+      actor: auth.profile,
+      action: 'ATTENDANCE_CREATED',
+      targetTable: 'attendance_records',
+      targetId: String(data?.id || ''),
+      details: { participantName, churchName, attendanceDate },
+    });
+
+    return NextResponse.json({ record: data }, { status: 201 });
+  } catch (err) {
+    const pgErr = err as { code?: string; message?: string };
+    if (pgErr.code === '23505') {
       return NextResponse.json(
         { error: 'Duplicate prevented: This participant is already recorded for this meeting and date.' },
         { status: 409 }
       );
     }
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: pgErr.message || 'Could not add record.' }, { status: 400 });
   }
-
-  await writeAuditLog({
-    actor: auth.profile,
-    action: 'ATTENDANCE_CREATED',
-    targetTable: 'attendance_records',
-    targetId: data.id,
-    details: { participantName, churchName, attendanceDate },
-  });
-
-  return NextResponse.json({ record: data }, { status: 201 });
 }
 
 export async function PATCH(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
+
   const auth = await requirePermission('attendance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   if (!canRectifyExisting(auth.profile)) {
@@ -117,7 +143,6 @@ export async function PATCH(request: Request) {
   const id = String(body.id || '');
   if (!id) return NextResponse.json({ error: 'Record id is required.' }, { status: 400 });
 
-  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   const allowed = [
     'participant_name',
     'church_name',
@@ -130,40 +155,49 @@ export async function PATCH(request: Request) {
     'category',
     'remarks',
   ];
+
+  const sets: string[] = ['updated_at = now()'];
+  const params: unknown[] = [];
+
   for (const key of allowed) {
-    if (body[key] !== undefined) patch[key] = body[key];
+    if (body[key] !== undefined) {
+      params.push(body[key] === '' ? null : body[key]);
+      sets.push(`${key} = $${params.length}`);
+    }
   }
 
-  const admin = createAdminSupabase();
-  const { data, error } = await admin
-    .from('attendance_records')
-    .update(patch)
-    .eq('id', id)
-    .select('*')
-    .single();
+  params.push(id);
+  try {
+    const data = await dbQueryOne(
+      `update public.attendance_records set ${sets.join(', ')} where id = $${params.length} returning *`,
+      params
+    );
 
-  if (error) {
-    if (error.code === '23505') {
+    await writeAuditLog({
+      actor: auth.profile,
+      action: 'ATTENDANCE_UPDATED',
+      targetTable: 'attendance_records',
+      targetId: id,
+    });
+
+    return NextResponse.json({ record: data });
+  } catch (err) {
+    const pgErr = err as { code?: string; message?: string };
+    if (pgErr.code === '23505') {
       return NextResponse.json(
         { error: 'Duplicate prevented: Participant already exists on that meeting date.' },
         { status: 409 }
       );
     }
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: pgErr.message || 'Update failed.' }, { status: 400 });
   }
-
-  await writeAuditLog({
-    actor: auth.profile,
-    action: 'ATTENDANCE_UPDATED',
-    targetTable: 'attendance_records',
-    targetId: id,
-    details: patch,
-  });
-
-  return NextResponse.json({ record: data });
 }
 
 export async function DELETE(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
+
   const auth = await requirePermission('attendance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   if (!canRectifyExisting(auth.profile)) {
@@ -177,9 +211,7 @@ export async function DELETE(request: Request) {
   const id = searchParams.get('id');
   if (!id) return NextResponse.json({ error: 'Record id is required.' }, { status: 400 });
 
-  const admin = createAdminSupabase();
-  const { error } = await admin.from('attendance_records').delete().eq('id', id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  await dbQuery(`delete from public.attendance_records where id = $1`, [id]);
 
   await writeAuditLog({
     actor: auth.profile,

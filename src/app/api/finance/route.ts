@@ -1,71 +1,68 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
 import { canRectifyExisting } from '@/lib/permissions';
 
 export async function GET() {
-  if (!isServerSupabaseConfigured()) {
-    return NextResponse.json({ error: 'Supabase is not configured yet.' }, { status: 503 });
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database is not configured yet.' }, { status: 503 });
   }
   const auth = await requirePermission('finance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-  const admin = createAdminSupabase();
-  const [{ data: collections }, { data: expenditures }, { data: mpesaTx }] = await Promise.all([
-    admin.from('financial_collections').select('*').order('collection_date', { ascending: false }),
-    admin.from('financial_expenditures').select('*').order('expenditure_date', { ascending: false }),
-    admin.from('mpesa_transactions').select('*').order('created_at', { ascending: false }).limit(100),
+  const [collections, expenditures, mpesaTransactions] = await Promise.all([
+    dbQuery(`select * from public.financial_collections order by collection_date desc`),
+    dbQuery(`select * from public.financial_expenditures order by expenditure_date desc`),
+    dbQuery(`select * from public.mpesa_transactions order by created_at desc limit 100`),
   ]);
 
-  return NextResponse.json({
-    collections: collections || [],
-    expenditures: expenditures || [],
-    mpesaTransactions: mpesaTx || [],
-  });
+  return NextResponse.json({ collections, expenditures, mpesaTransactions });
 }
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database is not configured yet.' }, { status: 503 });
+  }
   const auth = await requirePermission('finance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const body = await request.json();
   const kind = body.kind as 'collection' | 'expenditure';
-  const admin = createAdminSupabase();
 
   if (kind === 'collection') {
     const amount = Number(body.amount_kes);
     if (!Number.isFinite(amount) || amount <= 0) {
       return NextResponse.json({ error: 'Amount must be greater than zero.' }, { status: 400 });
     }
-    const { data, error } = await admin
-      .from('financial_collections')
-      .insert({
-        collection_date: body.collection_date,
-        category: body.category,
-        amount_kes: amount,
-        event_id: body.event_id || null,
-        project_id: body.project_id || null,
-        payment_method: body.payment_method,
-        reference: body.reference,
-        treasurer_responsible: body.treasurer_responsible || auth.profile.full_name,
-        verified: Boolean(body.verified),
-        remarks: body.remarks || null,
-        created_by: getActorUuid(auth.profile),
-      })
-      .select('*')
-      .single();
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    const item = await dbQueryOne<{ id: string }>(
+      `insert into public.financial_collections
+         (collection_date, category, amount_kes, event_id, project_id, payment_method, reference, treasurer_responsible, verified, remarks, created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       returning *`,
+      [
+        body.collection_date,
+        body.category,
+        amount,
+        body.event_id || null,
+        body.project_id || null,
+        body.payment_method,
+        body.reference,
+        body.treasurer_responsible || auth.profile.full_name,
+        Boolean(body.verified),
+        body.remarks || null,
+        getActorUuid(auth.profile),
+      ]
+    );
 
     await writeAuditLog({
       actor: auth.profile,
       action: 'FINANCE_COLLECTION_RECORDED',
       targetTable: 'financial_collections',
-      targetId: data.id,
+      targetId: String(item?.id || ''),
       details: { amount_kes: amount, category: body.category, reference: body.reference },
     });
 
-    return NextResponse.json({ item: data }, { status: 201 });
+    return NextResponse.json({ item }, { status: 201 });
   }
 
   if (kind === 'expenditure') {
@@ -73,40 +70,43 @@ export async function POST(request: Request) {
     if (!Number.isFinite(amount) || amount <= 0) {
       return NextResponse.json({ error: 'Amount must be greater than zero.' }, { status: 400 });
     }
-    const { data, error } = await admin
-      .from('financial_expenditures')
-      .insert({
-        expenditure_date: body.expenditure_date,
-        purpose: body.purpose,
-        amount_kes: amount,
-        recipient_supplier: body.recipient_supplier,
-        responsible_person: body.responsible_person || auth.profile.full_name,
-        event_id: body.event_id || null,
-        project_id: body.project_id || null,
-        receipt_url: body.receipt_url || null,
-        remarks: body.remarks || null,
-        created_by: getActorUuid(auth.profile),
-      })
-      .select('*')
-      .single();
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    const item = await dbQueryOne<{ id: string }>(
+      `insert into public.financial_expenditures
+         (expenditure_date, purpose, amount_kes, recipient_supplier, responsible_person, event_id, project_id, receipt_url, remarks, created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       returning *`,
+      [
+        body.expenditure_date,
+        body.purpose,
+        amount,
+        body.recipient_supplier,
+        body.responsible_person || auth.profile.full_name,
+        body.event_id || null,
+        body.project_id || null,
+        body.receipt_url || null,
+        body.remarks || null,
+        getActorUuid(auth.profile),
+      ]
+    );
 
     await writeAuditLog({
       actor: auth.profile,
       action: 'FINANCE_EXPENDITURE_RECORDED',
       targetTable: 'financial_expenditures',
-      targetId: data.id,
+      targetId: String(item?.id || ''),
       details: { amount_kes: amount, purpose: body.purpose },
     });
 
-    return NextResponse.json({ item: data }, { status: 201 });
+    return NextResponse.json({ item }, { status: 201 });
   }
 
   return NextResponse.json({ error: 'Invalid finance record kind.' }, { status: 400 });
 }
 
 export async function DELETE(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
   const auth = await requirePermission('finance.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   if (!canRectifyExisting(auth.profile)) {
@@ -124,9 +124,7 @@ export async function DELETE(request: Request) {
   }
 
   const table = kind === 'collection' ? 'financial_collections' : 'financial_expenditures';
-  const admin = createAdminSupabase();
-  const { error } = await admin.from(table).delete().eq('id', id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  await dbQuery(`delete from public.${table} where id = $1`, [id]);
 
   await writeAuditLog({
     actor: auth.profile,

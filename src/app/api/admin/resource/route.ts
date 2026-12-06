@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
 import { canRectifyExisting } from '@/lib/permissions';
 
@@ -20,112 +20,304 @@ const RESOURCE_PERMISSIONS: Record<string, string> = {
   comments: 'comments.moderate',
 };
 
-// POST: Authorized leaders can key in NEW information
+const TABLE_COLUMNS: Record<string, Set<string>> = {
+  organization_settings: new Set([
+    'name',
+    'short_name',
+    'motto',
+    'vision',
+    'mission',
+    'core_values',
+    'ministry_history',
+    'about_text',
+    'statement_of_faith',
+    'objectives',
+    'logo_url',
+    'logo_width_px',
+    'official_email',
+    'official_contact_phone',
+    'physical_location',
+    'service_times',
+    'social_links',
+    'mpesa_config',
+    'theme_config',
+    'updated_at',
+  ]),
+  scriptures: new Set([
+    'bible_book',
+    'chapter_verse',
+    'scripture_text',
+    'translation',
+    'copyright_notice',
+    'scripture_date',
+    'reflection',
+    'is_scheduled',
+    'created_by',
+  ]),
+  events: new Set([
+    'title',
+    'description',
+    'theme',
+    'event_date',
+    'start_time',
+    'end_time',
+    'venue',
+    'main_speaker',
+    'participating_ministers',
+    'poster_url',
+    'poster_position',
+    'additional_photos',
+    'video_links',
+    'status',
+    'created_by',
+  ]),
+  leaders: new Set([
+    'full_name',
+    'official_position',
+    'hierarchy_rank',
+    'department',
+    'photo_url',
+    'biography',
+    'responsibilities',
+    'ministry_experience',
+    'approved_public_contact',
+    'is_active',
+  ]),
+  departments: new Set(['name', 'leader_name', 'description', 'rehearsal_schedule', 'worship_schedule']),
+  praise_worship_members: new Set(['full_name', 'role_instrument', 'voice_section', 'is_active']),
+  praise_worship_songs: new Set(['title', 'musical_key', 'tempo', 'lead_minister', 'scheduled_date', 'notes']),
+  projects: new Set([
+    'name',
+    'description',
+    'location',
+    'objectives',
+    'project_leader',
+    'budget_kes',
+    'start_date',
+    'expected_completion_date',
+    'photos',
+    'videos',
+    'progress_reports',
+    'status',
+  ]),
+  sermons: new Set([
+    'title',
+    'preacher',
+    'sermon_date',
+    'bible_reference',
+    'description',
+    'youtube_url',
+    'facebook_url',
+    'audio_url',
+    'sermon_notes',
+    'category',
+    'created_by',
+  ]),
+  media_gallery: new Set([
+    'title',
+    'category',
+    'media_type',
+    'media_url',
+    'platform',
+    'caption',
+    'media_date',
+    'created_by',
+  ]),
+  updates: new Set(['title', 'category', 'body', 'status', 'publish_at', 'author_name', 'created_by']),
+  ministry_impact: new Set([
+    'event_id',
+    'record_type',
+    'record_date',
+    'location',
+    'count',
+    'minister_responsible',
+    'follow_up_progress',
+    'private_notes',
+    'approved_for_aggregate',
+    'created_by',
+  ]),
+  prayer_requests: new Set(['submitter_name', 'category', 'request_text', 'request_date', 'is_public_approved', 'status']),
+  comments: new Set(['status']),
+};
+
+const JSONB_COLUMNS = new Set([
+  'core_values',
+  'objectives',
+  'service_times',
+  'social_links',
+  'mpesa_config',
+  'theme_config',
+  'participating_ministers',
+  'additional_photos',
+  'video_links',
+  'photos',
+  'videos',
+  'progress_reports',
+]);
+
+function normalizeValue(key: string, val: unknown): { value: unknown; cast: string } {
+  if (JSONB_COLUMNS.has(key)) {
+    return { value: JSON.stringify(val ?? []), cast: '::jsonb' };
+  }
+  if (val === '') {
+    return { value: null, cast: '' };
+  }
+  return { value: val, cast: '' };
+}
+
 export async function POST(request: Request) {
-  if (!isServerSupabaseConfigured()) {
+  if (!isDatabaseConfigured()) {
     return NextResponse.json(
-      { error: 'Supabase is not configured in Environment Variables (NEXT_PUBLIC_SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY).' },
+      { error: 'Neon database is not configured in Environment Variables (DATABASE_URL).' },
       { status: 503 }
     );
   }
 
-  const body = await request.json();
-  const table = String(body.table || '');
-  const payload = body.payload || {};
+  try {
+    const body = await request.json();
+    const table = String(body.table || '');
+    const payload = (body.payload || {}) as Record<string, unknown>;
 
-  const perm = RESOURCE_PERMISSIONS[table];
-  if (!perm) return NextResponse.json({ error: 'Unsupported resource.' }, { status: 400 });
+    const perm = RESOURCE_PERMISSIONS[table];
+    const allowedCols = TABLE_COLUMNS[table];
+    if (!perm || !allowedCols || table === 'organization_settings') {
+      return NextResponse.json({ error: 'Unsupported resource.' }, { status: 400 });
+    }
 
-  const auth = await requirePermission(perm);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    const auth = await requirePermission(perm);
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-  const admin = createAdminSupabase();
-  const actorUuid = getActorUuid(auth.profile);
-  const insertData =
-    table === 'events' || table === 'scriptures'
-      ? { ...payload, created_by: actorUuid }
-      : payload;
+    const actorUuid = getActorUuid(auth.profile);
+    const dataObj: Record<string, unknown> = { ...payload };
+    if (allowedCols.has('created_by') && dataObj.created_by === undefined) {
+      dataObj.created_by = actorUuid;
+    }
 
-  const { data, error } = await admin.from(table).insert(insertData).select('*').single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    const cols: string[] = [];
+    const placeholders: string[] = [];
+    const params: unknown[] = [];
 
-  await writeAuditLog({
-    actor: auth.profile,
-    action: `${table.toUpperCase()}_CREATED`,
-    targetTable: table,
-    targetId: String(data.id),
-  });
+    for (const [k, v] of Object.entries(dataObj)) {
+      if (!allowedCols.has(k) || v === undefined) continue;
+      const norm = normalizeValue(k, v);
+      params.push(norm.value);
+      cols.push(k);
+      placeholders.push(`$${params.length}${norm.cast}`);
+    }
 
-  return NextResponse.json({ item: data }, { status: 201 });
+    if (cols.length === 0) {
+      return NextResponse.json({ error: 'No valid fields provided.' }, { status: 400 });
+    }
+
+    const item = await dbQueryOne(
+      `insert into public.${table} (${cols.join(', ')}) values (${placeholders.join(', ')}) returning *`,
+      params
+    );
+
+    await writeAuditLog({
+      actor: auth.profile,
+      action: `${table.toUpperCase()}_CREATED`,
+      targetTable: table,
+      targetId: String(item?.id || ''),
+    });
+
+    return NextResponse.json({ item }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to create record.' },
+      { status: 400 }
+    );
+  }
 }
 
-// PATCH: Only the Manager or a leader with 'records.rectify' permission can edit existing records
 export async function PATCH(request: Request) {
-  if (!isServerSupabaseConfigured()) {
+  if (!isDatabaseConfigured()) {
     return NextResponse.json(
-      { error: 'Supabase is not configured in Environment Variables (NEXT_PUBLIC_SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY).' },
+      { error: 'Neon database is not configured in Environment Variables (DATABASE_URL).' },
       { status: 503 }
     );
   }
 
-  const body = await request.json();
-  const table = String(body.table || '');
-  const id = body.id;
-  const payload = body.payload || {};
+  try {
+    const body = await request.json();
+    const table = String(body.table || '');
+    const id = body.id;
+    const payload = (body.payload || {}) as Record<string, unknown>;
 
-  let perm = RESOURCE_PERMISSIONS[table];
-  if (table === 'organization_settings' && payload.theme_config && Object.keys(payload).length === 1) {
-    perm = 'theme.manage';
-  }
-  if (table === 'organization_settings' && payload.mpesa_config && Object.keys(payload).length === 1) {
-    perm = 'mpesa.manage';
-  }
-  if (!perm) return NextResponse.json({ error: 'Unsupported resource.' }, { status: 400 });
+    let perm = RESOURCE_PERMISSIONS[table];
+    if (table === 'organization_settings' && payload.theme_config && Object.keys(payload).length === 1) {
+      perm = 'theme.manage';
+    }
+    if (table === 'organization_settings' && payload.mpesa_config && Object.keys(payload).length === 1) {
+      perm = 'mpesa.manage';
+    }
 
-  const auth = await requirePermission(perm);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    const allowedCols = TABLE_COLUMNS[table];
+    if (!perm || !allowedCols) {
+      return NextResponse.json({ error: 'Unsupported resource.' }, { status: 400 });
+    }
 
-  if (!canRectifyExisting(auth.profile)) {
+    const auth = await requirePermission(perm);
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+    if (!canRectifyExisting(auth.profile)) {
+      return NextResponse.json(
+        { error: 'Only the Manager or a permitted leader can edit existing records. You may key in new information.' },
+        { status: 403 }
+      );
+    }
+
+    const targetId = table === 'organization_settings' ? 1 : id;
+    if (!targetId) return NextResponse.json({ error: 'Record id is required.' }, { status: 400 });
+
+    const dataObj: Record<string, unknown> =
+      table === 'organization_settings' ? { ...payload, updated_at: new Date().toISOString() } : payload;
+
+    const sets: string[] = [];
+    const params: unknown[] = [];
+
+    for (const [k, v] of Object.entries(dataObj)) {
+      if (!allowedCols.has(k) || v === undefined) continue;
+      const norm = normalizeValue(k, v);
+      params.push(norm.value);
+      sets.push(`${k} = $${params.length}${norm.cast}`);
+    }
+
+    if (sets.length === 0) {
+      return NextResponse.json({ error: 'No valid update fields.' }, { status: 400 });
+    }
+
+    if (table === 'organization_settings') {
+      await dbQuery(`insert into public.organization_settings (id) values (1) on conflict (id) do nothing`);
+    }
+
+    params.push(targetId);
+    const item = await dbQueryOne(
+      `update public.${table} set ${sets.join(', ')} where id = $${params.length} returning *`,
+      params
+    );
+
+    if (!item) return NextResponse.json({ error: 'Record not found.' }, { status: 404 });
+
+    await writeAuditLog({
+      actor: auth.profile,
+      action: `${table.toUpperCase()}_UPDATED`,
+      targetTable: table,
+      targetId: String(targetId),
+    });
+
+    return NextResponse.json({ item });
+  } catch (err) {
     return NextResponse.json(
-      {
-        error:
-          'Only the Manager or a permitted leader can edit existing records. You may key in new information.',
-      },
-      { status: 403 }
+      { error: err instanceof Error ? err.message : 'Failed to update record.' },
+      { status: 400 }
     );
   }
-
-  const admin = createAdminSupabase();
-  const targetId = table === 'organization_settings' ? 1 : id;
-  if (!targetId) return NextResponse.json({ error: 'Record id is required.' }, { status: 400 });
-
-  const updateBody =
-    table === 'organization_settings'
-      ? { ...payload, updated_at: new Date().toISOString() }
-      : payload;
-
-  const query =
-    table === 'organization_settings'
-      ? admin.from(table).upsert({ id: 1, ...updateBody }).select('*').single()
-      : admin.from(table).update(updateBody).eq('id', targetId).select('*').single();
-
-  const { data, error } = await query;
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-
-  await writeAuditLog({
-    actor: auth.profile,
-    action: `${table.toUpperCase()}_UPDATED`,
-    targetTable: table,
-    targetId: String(targetId),
-  });
-
-  return NextResponse.json({ item: data });
 }
 
-// DELETE: Only the Manager or a leader with 'records.rectify' permission can delete existing records
 export async function DELETE(request: Request) {
-  if (!isServerSupabaseConfigured()) {
-    return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database is not configured.' }, { status: 503 });
   }
 
   const { searchParams } = new URL(request.url);
@@ -133,7 +325,7 @@ export async function DELETE(request: Request) {
   const id = searchParams.get('id');
 
   const perm = RESOURCE_PERMISSIONS[table];
-  if (!perm || table === 'organization_settings') {
+  if (!perm || table === 'organization_settings' || !TABLE_COLUMNS[table]) {
     return NextResponse.json({ error: 'Cannot delete this resource.' }, { status: 400 });
   }
   if (!id) return NextResponse.json({ error: 'Record id is required.' }, { status: 400 });
@@ -143,17 +335,12 @@ export async function DELETE(request: Request) {
 
   if (!canRectifyExisting(auth.profile)) {
     return NextResponse.json(
-      {
-        error:
-          'Only the Manager or a permitted leader can delete existing records. You may key in new information.',
-      },
+      { error: 'Only the Manager or a permitted leader can delete existing records.' },
       { status: 403 }
     );
   }
 
-  const admin = createAdminSupabase();
-  const { error } = await admin.from(table).delete().eq('id', id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  await dbQuery(`delete from public.${table} where id = $1`, [id]);
 
   await writeAuditLog({
     actor: auth.profile,

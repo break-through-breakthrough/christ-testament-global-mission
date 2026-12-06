@@ -6,11 +6,11 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { ROLE_LABELS } from '@/lib/permissions';
-import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
+import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import { AuthDialog } from '@/components/AuthDialog';
 
 export default function ProfileNotesPage() {
-  const { user, notes, refresh, signOut } = usePortal();
+  const { user, notes, refresh, signOut, dbConfigured } = usePortal();
   const [authOpen, setAuthOpen] = useState(false);
 
   const [fullName, setFullName] = useState(user?.full_name || '');
@@ -42,30 +42,33 @@ export default function ProfileNotesPage() {
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('bucket', 'avatars');
-    const up = await fetch('/api/admin/upload', { method: 'POST', body: fd });
-    const upData = await up.json();
-    if (up.ok && upData.url) {
+    const up = await uploadFileToMediaStorage(file, 'avatars');
+    if (up.ok) {
       await fetch('/api/public/engage', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'profile', avatar_url: upData.url }),
+        body: JSON.stringify({ kind: 'profile', avatar_url: up.url }),
       });
       await refresh();
       setProfileMsg('Profile photograph updated.');
+    } else {
+      setProfileMsg(up.error);
     }
   };
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isSupabaseConfigured() || newPassword.length < 8) return;
-    const supabase = createClient();
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    if (error) {
-      setProfileMsg(error.message);
+    if (!dbConfigured || newPassword.length < 8) return;
+    const res = await fetch('/api/auth/login', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newPassword }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setProfileMsg(data.error || 'Could not update password.');
     } else {
       setNewPassword('');
       setProfileMsg('Password updated securely.');

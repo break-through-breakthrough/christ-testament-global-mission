@@ -1,57 +1,50 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getSessionUserProfile } from '@/lib/auth-server';
 
-// Private My Notes for signed-in user
 export async function GET() {
-  if (!isServerSupabaseConfigured()) return NextResponse.json({ notes: [] });
+  if (!isDatabaseConfigured()) return NextResponse.json({ notes: [] });
   const profile = await getSessionUserProfile();
   if (!profile) return NextResponse.json({ notes: [] });
 
-  const admin = createAdminSupabase();
-  const { data } = await admin
-    .from('user_notes')
-    .select('*')
-    .eq('user_id', profile.id)
-    .order('updated_at', { ascending: false });
+  const notes = await dbQuery(
+    `select * from public.user_notes where user_id = $1 order by updated_at desc`,
+    [profile.id === 'manager-quick-pin' ? '00000000-0000-0000-0000-000000000000' : profile.id]
+  );
 
-  return NextResponse.json({ notes: data || [] });
+  return NextResponse.json({ notes });
 }
 
 export async function POST(request: Request) {
-  if (!isServerSupabaseConfigured()) {
-    return NextResponse.json({ error: 'Supabase not configured yet.' }, { status: 503 });
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured yet.' }, { status: 503 });
   }
 
   const body = await request.json();
   const kind = String(body.kind || '');
-  const admin = createAdminSupabase();
 
   if (kind === 'prayer') {
     const requestText = String(body.request_text || '').trim();
     if (requestText.length < 5) {
       return NextResponse.json({ error: 'Please write your prayer request.' }, { status: 400 });
     }
-    const { data, error } = await admin
-      .from('prayer_requests')
-      .insert({
-        submitter_name: body.submitter_name ? String(body.submitter_name).trim() : null,
-        category: String(body.category || 'General'),
-        request_text: requestText,
-        is_public_approved: Boolean(body.is_public_approved),
-        status: 'received',
-      })
-      .select('id, category, request_date, is_public_approved, status')
-      .single();
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-    return NextResponse.json({ prayer: data }, { status: 201 });
+    const prayer = await dbQueryOne(
+      `insert into public.prayer_requests (submitter_name, category, request_text, is_public_approved, status)
+       values ($1,$2,$3,$4,'received')
+       returning id, category, request_date, is_public_approved, status`,
+      [
+        body.submitter_name ? String(body.submitter_name).trim() : null,
+        String(body.category || 'General'),
+        requestText,
+        Boolean(body.is_public_approved),
+      ]
+    );
+    return NextResponse.json({ prayer }, { status: 201 });
   }
 
   if (kind === 'comment') {
     const commentBody = String(body.body || '').trim();
     const authorName = String(body.author_name || '').trim();
-    // Basic anti-spam: reject empty, overly long, or repeated URL spam
     if (!authorName || commentBody.length < 2 || commentBody.length > 1200) {
       return NextResponse.json(
         { error: 'Please provide your name and a valid comment (2–1200 characters).' },
@@ -62,22 +55,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'External links are restricted in comments.' }, { status: 400 });
     }
 
-    const { data, error } = await admin
-      .from('comments')
-      .insert({
-        target_type: body.target_type || 'update',
-        target_id: String(body.target_id || 'general'),
-        parent_id: body.parent_id || null,
-        author_name: authorName,
-        body: commentBody,
-        status: 'pending', // Always moderated before appearing publicly!
-      })
-      .select('*')
-      .single();
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    const comment = await dbQueryOne(
+      `insert into public.comments (target_type, target_id, parent_id, author_name, body, status)
+       values ($1,$2,$3,$4,$5,'pending')
+       returning *`,
+      [body.target_type || 'update', String(body.target_id || 'general'), body.parent_id || null, authorName, commentBody]
+    );
     return NextResponse.json({
-      comment: data,
+      comment,
       message: 'Your comment has been submitted and will appear publicly once approved by moderation.',
     });
   }
@@ -85,7 +70,7 @@ export async function POST(request: Request) {
   if (kind === 'report_comment') {
     const commentId = String(body.commentId || '');
     if (!commentId) return NextResponse.json({ error: 'Comment id required.' }, { status: 400 });
-    await admin.from('comments').update({ status: 'reported' }).eq('id', commentId);
+    await dbQuery(`update public.comments set status = 'reported' where id = $1`, [commentId]);
     return NextResponse.json({ ok: true });
   }
 
@@ -95,13 +80,16 @@ export async function POST(request: Request) {
     if (!senderName || message.length < 4) {
       return NextResponse.json({ error: 'Name and message are required.' }, { status: 400 });
     }
-    const { error } = await admin.from('contact_messages').insert({
-      sender_name: senderName,
-      sender_email: body.sender_email ? String(body.sender_email).trim() : null,
-      subject: body.subject ? String(body.subject).trim() : null,
-      message,
-    });
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    await dbQuery(
+      `insert into public.contact_messages (sender_name, sender_email, subject, message)
+       values ($1,$2,$3,$4)`,
+      [
+        senderName,
+        body.sender_email ? String(body.sender_email).trim() : null,
+        body.subject ? String(body.subject).trim() : null,
+        message,
+      ]
+    );
     return NextResponse.json({ ok: true });
   }
 
@@ -113,76 +101,66 @@ export async function POST(request: Request) {
     if (!title || !content) {
       return NextResponse.json({ error: 'Note title and content are required.' }, { status: 400 });
     }
-    const { data, error } = await admin
-      .from('user_notes')
-      .insert({
-        user_id: profile.id,
-        title,
-        scripture_reference: body.scripture_reference || null,
-        category: body.category || 'Bible Study',
-        content,
-        is_shared: Boolean(body.is_shared),
-      })
-      .select('*')
-      .single();
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-    return NextResponse.json({ note: data }, { status: 201 });
+    const uid = profile.id === 'manager-quick-pin' ? '00000000-0000-0000-0000-000000000000' : profile.id;
+    const note = await dbQueryOne(
+      `insert into public.user_notes (user_id, title, scripture_reference, category, content, is_shared)
+       values ($1,$2,$3,$4,$5,$6)
+       returning *`,
+      [uid, title, body.scripture_reference || null, body.category || 'Bible Study', content, Boolean(body.is_shared)]
+    );
+    return NextResponse.json({ note }, { status: 201 });
   }
 
   return NextResponse.json({ error: 'Unknown engagement action.' }, { status: 400 });
 }
 
 export async function PATCH(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
   const profile = await getSessionUserProfile();
   if (!profile) return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
 
   const body = await request.json();
-  const admin = createAdminSupabase();
 
   if (body.kind === 'profile') {
-    const { data, error } = await admin
-      .from('user_profiles')
-      .update({
-        full_name: body.full_name || profile.full_name,
-        avatar_url: body.avatar_url !== undefined ? body.avatar_url : profile.avatar_url,
-        notifications_enabled:
-          body.notifications_enabled !== undefined
-            ? Boolean(body.notifications_enabled)
-            : profile.notifications_enabled,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', profile.id)
-      .select('*')
-      .single();
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-    return NextResponse.json({ profile: data });
+    if (profile.id === 'manager-quick-pin') {
+      return NextResponse.json({ error: 'Sign in with your personal account to update personal profile.' }, { status: 400 });
+    }
+    const updated = await dbQueryOne(
+      `update public.user_profiles
+       set full_name = $1, avatar_url = $2, notifications_enabled = $3, updated_at = now()
+       where id = $4
+       returning id, full_name, email, avatar_url, role, department, position_title, custom_permissions, notifications_enabled, is_active, created_at`,
+      [
+        body.full_name || profile.full_name,
+        body.avatar_url !== undefined ? body.avatar_url : profile.avatar_url || null,
+        body.notifications_enabled !== undefined ? Boolean(body.notifications_enabled) : profile.notifications_enabled,
+        profile.id,
+      ]
+    );
+    return NextResponse.json({ profile: updated });
   }
 
   if (body.kind === 'note' && body.id) {
-    const { data, error } = await admin
-      .from('user_notes')
-      .update({
-        title: body.title,
-        scripture_reference: body.scripture_reference,
-        category: body.category,
-        content: body.content,
-        is_shared: Boolean(body.is_shared),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', body.id)
-      .eq('user_id', profile.id)
-      .select('*')
-      .single();
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-    return NextResponse.json({ note: data });
+    const uid = profile.id === 'manager-quick-pin' ? '00000000-0000-0000-0000-000000000000' : profile.id;
+    const note = await dbQueryOne(
+      `update public.user_notes
+       set title = $1, scripture_reference = $2, category = $3, content = $4, is_shared = $5, updated_at = now()
+       where id = $6 and user_id = $7
+       returning *`,
+      [body.title, body.scripture_reference, body.category, body.content, Boolean(body.is_shared), body.id, uid]
+    );
+    return NextResponse.json({ note });
   }
 
   return NextResponse.json({ error: 'Invalid update.' }, { status: 400 });
 }
 
 export async function DELETE(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
   const profile = await getSessionUserProfile();
   if (!profile) return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
 
@@ -190,13 +168,7 @@ export async function DELETE(request: Request) {
   const noteId = searchParams.get('noteId');
   if (!noteId) return NextResponse.json({ error: 'noteId required.' }, { status: 400 });
 
-  const admin = createAdminSupabase();
-  const { error } = await admin
-    .from('user_notes')
-    .delete()
-    .eq('id', noteId)
-    .eq('user_id', profile.id);
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  const uid = profile.id === 'manager-quick-pin' ? '00000000-0000-0000-0000-000000000000' : profile.id;
+  await dbQuery(`delete from public.user_notes where id = $1 and user_id = $2`, [noteId, uid]);
   return NextResponse.json({ ok: true });
 }

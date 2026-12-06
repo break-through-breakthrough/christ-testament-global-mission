@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Trash2, Upload } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { ROLE_LABELS, hasPermission, canRectifyExisting } from '@/lib/permissions';
+import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import type { AuditLogItem, RoleName, UserProfile } from '@/lib/types';
 
 export function StudioMinistryModeration({
@@ -108,14 +109,25 @@ export function StudioMinistryModeration({
     }
   }, [section, user]);
 
-  const uploadTo = async (file: File, bucket: string, onUrl: (u: string) => void) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('bucket', bucket);
-    const res = await fetch('/api/admin/upload', { method: 'POST', body: fd });
-    const data = await res.json();
-    if (res.ok && data.url) onUrl(data.url);
-    else onSaved(`Error: ${data.error || 'Upload failed.'}`);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  const uploadTo = async (
+    file: File,
+    bucket: 'avatars' | 'media-gallery' | 'event-posters' | 'logos' | 'receipts',
+    onUrl: (u: string) => void
+  ) => {
+    setUploadingPhoto(true);
+    try {
+      const res = await uploadFileToMediaStorage(file, bucket);
+      if (res.ok) {
+        onUrl(res.url);
+        onSaved('Photo uploaded to Cloudinary.');
+      } else {
+        onSaved(`Error: ${res.error}`);
+      }
+    } finally {
+      setUploadingPhoto(false);
+    }
   };
 
   const reportError = async (res: Response, fallback: string) => {
@@ -151,10 +163,25 @@ export function StudioMinistryModeration({
             <input type="text" required placeholder="Department" value={leaderForm.department} onChange={(e) => setLeaderForm({ ...leaderForm, department: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
             <input type="number" min={1} placeholder="Hierarchy Rank (1 = Top)" value={leaderForm.hierarchy_rank} onChange={(e) => setLeaderForm({ ...leaderForm, hierarchy_rank: Number(e.target.value) })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
           </div>
-          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
-            <Upload className="w-3.5 h-3.5" /> {leaderForm.photo_url ? 'Portrait Uploaded' : 'Upload Portrait Photo'}
-            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => e.target.files?.[0] && uploadTo(e.target.files[0], 'avatars', (url) => setLeaderForm({ ...leaderForm, photo_url: url }))} className="hidden" />
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />{' '}
+              {uploadingPhoto ? 'Uploading Photo...' : leaderForm.photo_url ? 'Replace Portrait' : 'Upload Portrait Photo'}
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) uploadTo(f, 'avatars', (url) => setLeaderForm((prev) => ({ ...prev, photo_url: url })));
+                }}
+                className="hidden"
+              />
+            </label>
+            {leaderForm.photo_url && (
+              <img src={leaderForm.photo_url} alt="Leader portrait preview" className="w-10 h-10 rounded-full object-cover border" />
+            )}
+          </div>
           <textarea rows={2} placeholder="Biography" value={leaderForm.biography} onChange={(e) => setLeaderForm({ ...leaderForm, biography: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
           <input type="text" placeholder="Responsibilities" value={leaderForm.responsibilities} onChange={(e) => setLeaderForm({ ...leaderForm, responsibilities: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
           <input type="text" placeholder="Ministry Experience" value={leaderForm.ministry_experience} onChange={(e) => setLeaderForm({ ...leaderForm, ministry_experience: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
@@ -394,6 +421,10 @@ export function StudioMinistryModeration({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (mediaForm.media_type === 'image' && !mediaForm.media_url) {
+              onSaved('Error: Please upload a photograph first before saving.');
+              return;
+            }
             const res = await fetch('/api/admin/resource', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -422,15 +453,32 @@ export function StudioMinistryModeration({
             <input type="date" value={mediaForm.media_date} onChange={(e) => setMediaForm({ ...mediaForm, media_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
           </div>
           {mediaForm.media_type === 'image' ? (
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
-              <Upload className="w-3.5 h-3.5" /> {mediaForm.media_url ? 'Image Uploaded' : 'Upload Photograph'}
-              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => e.target.files?.[0] && uploadTo(e.target.files[0], 'media-gallery', (url) => setMediaForm({ ...mediaForm, media_url: url }))} className="hidden" />
-            </label>
+            <div className="space-y-2">
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />{' '}
+                {uploadingPhoto ? 'Uploading to Cloudinary...' : mediaForm.media_url ? 'Replace Photograph' : 'Upload Photograph'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) uploadTo(f, 'media-gallery', (url) => setMediaForm((prev) => ({ ...prev, media_url: url })));
+                  }}
+                  className="hidden"
+                />
+              </label>
+              {mediaForm.media_url && (
+                <div className="aspect-[16/9] max-w-xs rounded overflow-hidden border bg-black">
+                  <img src={mediaForm.media_url} alt="Uploaded preview" className="w-full h-full object-cover" />
+                </div>
+              )}
+            </div>
           ) : (
             <input type="url" required placeholder="YouTube or Facebook Video URL" value={mediaForm.media_url} onChange={(e) => setMediaForm({ ...mediaForm, media_url: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
           )}
           <input type="text" placeholder="Caption" value={mediaForm.caption} onChange={(e) => setMediaForm({ ...mediaForm, caption: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" className="px-4 py-2 rounded ctgm-btn-accent font-semibold cursor-pointer">Save Media</button>
+          <button type="submit" disabled={uploadingPhoto} className="px-4 py-2 rounded ctgm-btn-accent font-semibold cursor-pointer disabled:opacity-60">Save Media</button>
         </form>
       </div>
     );

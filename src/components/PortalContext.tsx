@@ -2,7 +2,6 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { DEFAULT_ORGANIZATION_PLACEHOLDER } from '@/lib/defaults';
-import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import type {
   AttendanceRecord,
   CommentItem,
@@ -23,7 +22,8 @@ import type {
 
 export interface PortalState {
   loading: boolean;
-  supabaseConfigured: boolean;
+  dbConfigured: boolean;
+  cloudinaryConfigured: boolean;
   user: UserProfile | null;
   organization: OrganizationSettings;
   scriptures: ScriptureItem[];
@@ -81,7 +81,8 @@ export function applyThemeCss(theme: ThemeConfig) {
 
 export function PortalProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
-  const [supabaseConfigured, setSupabaseConfigured] = useState(false);
+  const [dbConfigured, setDbConfigured] = useState(false);
+  const [cloudinaryConfigured, setCloudinaryConfigured] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [organization, setOrganization] = useState<OrganizationSettings>(DEFAULT_ORGANIZATION_PLACEHOLDER);
   const [scriptures, setScriptures] = useState<ScriptureItem[]>([]);
@@ -109,7 +110,8 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await fetch('/api/public/data', { cache: 'no-store' });
       const data = await res.json();
-      setSupabaseConfigured(Boolean(data.supabaseConfigured));
+      setDbConfigured(Boolean(data.dbConfigured));
+      setCloudinaryConfigured(Boolean(data.cloudinaryConfigured));
       setUser(data.user || null);
       if (data.organization) {
         setOrganization(data.organization);
@@ -147,11 +149,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   }, [refresh]);
 
   const signOut = async () => {
-    await fetch('/api/auth/quick-pin', { method: 'DELETE' }).catch(() => {});
-    if (isSupabaseConfigured()) {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-    }
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     await refresh();
   };
 
@@ -159,7 +157,8 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     <PortalContext.Provider
       value={{
         loading,
-        supabaseConfigured,
+        dbConfigured,
+        cloudinaryConfigured,
         user,
         organization,
         scriptures,

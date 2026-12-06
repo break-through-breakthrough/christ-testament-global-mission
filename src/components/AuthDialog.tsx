@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { usePortal } from './PortalContext';
 import { MinistryLogo } from './MinistryLogo';
 import { ROLE_LABELS } from '@/lib/permissions';
@@ -17,7 +16,7 @@ export function AuthDialog({
   onClose: () => void;
   defaultMode?: 'signin' | 'register' | 'recovery';
 }) {
-  const { organization, refresh } = usePortal();
+  const { organization, dbConfigured, refresh } = usePortal();
   const [portalGroup, setPortalGroup] = useState<'members' | 'leadership' | 'quick_pin'>('members');
   const [mode, setMode] = useState<'signin' | 'register' | 'recovery'>(defaultMode);
   const [fullName, setFullName] = useState('');
@@ -61,20 +60,23 @@ export function AuthDialog({
     setError('');
     setNotice('');
 
-    if (!isSupabaseConfigured()) {
+    if (!dbConfigured) {
       setError(
-        'Member & Leadership email accounts require Supabase credentials in .env.local. You can use the Manager Quick PIN tab to unlock the Manager Portal locally.'
+        'Member & Leadership email accounts require Neon DATABASE_URL in .env.local or Vercel. You can use the Manager Quick PIN tab to unlock the Manager Portal.'
       );
       return;
     }
 
     setLoading(true);
     try {
-      const supabase = createClient();
-
       if (mode === 'signin') {
-        const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
-        if (signInErr) throw new Error(signInErr.message);
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Sign-in failed.');
         await refresh();
         onClose();
       } else if (mode === 'register') {
@@ -92,17 +94,12 @@ export function AuthDialog({
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Registration failed.');
-
-        const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
-        if (signInErr) throw new Error(signInErr.message);
         await refresh();
         onClose();
       } else {
-        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/profile`,
-        });
-        if (resetErr) throw new Error(resetErr.message);
-        setNotice('Password recovery instructions have been sent to your email address.');
+        setNotice(
+          'To reset an email account password, sign in and update it in Profile & My Notes or contact a Senior Administrator to update your access.'
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');

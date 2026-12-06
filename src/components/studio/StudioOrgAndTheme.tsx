@@ -6,6 +6,7 @@ import { usePortal } from '@/components/PortalContext';
 import { MinistryLogo } from '@/components/MinistryLogo';
 import { DEFAULT_ORGANIZATION_PLACEHOLDER } from '@/lib/defaults';
 import { hasPermission } from '@/lib/permissions';
+import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import type { OrganizationSettings, ThemeConfig } from '@/lib/types';
 
 export function StudioOrgAndSecurity({
@@ -18,6 +19,7 @@ export function StudioOrgAndSecurity({
   const { organization, user, refresh, applyThemePreview } = usePortal();
   const [orgForm, setOrgForm] = useState<OrganizationSettings>(organization);
   const [themeForm, setThemeForm] = useState<ThemeConfig>(organization.theme_config);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
 
   useEffect(() => {
     setOrgForm(organization);
@@ -31,17 +33,19 @@ export function StudioOrgAndSecurity({
 
   const uploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('bucket', 'logos');
-    const res = await fetch('/api/admin/upload', { method: 'POST', body: fd });
-    const data = await res.json();
-    if (res.ok && data.url) {
-      setOrgForm((prev) => ({ ...prev, logo_url: data.url }));
-      onSaved('Logo uploaded to storage. Click Save Organization Settings to publish.');
-    } else {
-      onSaved(`Error: ${data.error || 'Logo upload failed.'}`);
+    setUploadingLogo(true);
+    try {
+      const res = await uploadFileToMediaStorage(file, 'logos');
+      if (res.ok) {
+        setOrgForm((prev) => ({ ...prev, logo_url: res.url }));
+        onSaved('Logo uploaded to Cloudinary. Click Save Organization Settings to publish.');
+      } else {
+        onSaved(`Error: ${res.error}`);
+      }
+    } finally {
+      setUploadingLogo(false);
     }
   };
 
@@ -133,8 +137,8 @@ export function StudioOrgAndSecurity({
             <div className="font-semibold">Official Ministry Logo</div>
             <div className="flex flex-wrap gap-2 items-center">
               <label className="px-3 py-1.5 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" /> Upload / Replace Logo
-                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadLogo} className="hidden" />
+                <Upload className="w-3.5 h-3.5" /> {uploadingLogo ? 'Uploading Logo...' : 'Upload / Replace Logo'}
+                <input type="file" accept="image/*" onChange={uploadLogo} className="hidden" />
               </label>
               {orgForm.logo_url && (
                 <button
@@ -493,7 +497,7 @@ export function StudioOrgAndSecurity({
       <form onSubmit={changeSecurityCode} className="ctgm-surface border rounded p-6 space-y-4">
         <h2 className="font-serif-editorial text-2xl font-semibold">Leadership Authorization Code</h2>
         <p className="text-xs ctgm-muted">
-          Required when registering new Leadership Staff accounts. Stored as a cryptographic hash in Supabase and logged in audit history.
+          Required when registering new Leadership Staff accounts. Stored as a cryptographic hash in Neon PostgreSQL and logged in audit history.
         </p>
         <div>
           <label className="block text-xs font-medium mb-1">Your Current Administrator Password</label>

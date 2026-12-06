@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
 
-// Poll status of a Daraja STK Push transaction
 export async function GET(request: Request) {
-  if (!isServerSupabaseConfigured()) {
-    return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured' }, { status: 503 });
   }
   const { searchParams } = new URL(request.url);
   const checkoutRequestId = searchParams.get('checkoutRequestId');
@@ -13,24 +12,24 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'checkoutRequestId is required.' }, { status: 400 });
   }
 
-  const admin = createAdminSupabase();
-  const { data, error } = await admin
-    .from('mpesa_transactions')
-    .select('id, checkout_request_id, status, mpesa_receipt_number, result_desc, amount_kes, category')
-    .eq('checkout_request_id', checkoutRequestId)
-    .maybeSingle();
+  const data = await dbQueryOne(
+    `select id, checkout_request_id, status, mpesa_receipt_number, result_desc, amount_kes, category
+     from public.mpesa_transactions
+     where checkout_request_id = $1
+     limit 1`,
+    [checkoutRequestId]
+  );
 
-  if (error || !data) {
+  if (!data) {
     return NextResponse.json({ error: 'Transaction not found.' }, { status: 404 });
   }
 
   return NextResponse.json({ transaction: data });
 }
 
-// Submit a manual M-Pesa reference for Treasurer verification (stays pending until Treasurer confirms!)
 export async function POST(request: Request) {
-  if (!isServerSupabaseConfigured()) {
-    return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured' }, { status: 503 });
   }
   const body = await request.json();
   const receiptCode = String(body.mpesaReceiptNumber || '').trim().toUpperCase();
@@ -46,31 +45,30 @@ export async function POST(request: Request) {
     );
   }
 
-  const admin = createAdminSupabase();
-  const { data, error } = await admin
-    .from('mpesa_transactions')
-    .insert({
-      checkout_request_id: `MANUAL-${receiptCode}-${Date.now()}`,
+  const data = await dbQueryOne(
+    `insert into public.mpesa_transactions
+       (checkout_request_id, category, payment_channel, amount_kes, phone_number, project_id, event_id, status, mpesa_receipt_number, result_desc, treasurer_verified)
+     values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,'Submitted by contributor; awaiting Treasurer verification.',false)
+     returning id, status, mpesa_receipt_number, amount_kes, category`,
+    [
+      `MANUAL-${receiptCode}-${Date.now()}`,
       category,
-      payment_channel: paymentChannel,
-      amount_kes: amountKes,
-      phone_number: phoneNumber || 'N/A',
-      project_id: body.projectId || null,
-      event_id: body.eventId || null,
-      status: 'pending',
-      mpesa_receipt_number: receiptCode,
-      result_desc: 'Submitted by contributor; awaiting Treasurer verification.',
-      treasurer_verified: false,
-    })
-    .select('id, status, mpesa_receipt_number, amount_kes, category')
-    .single();
+      paymentChannel,
+      amountKes,
+      phoneNumber || 'N/A',
+      body.projectId || null,
+      body.eventId || null,
+      receiptCode,
+    ]
+  );
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
   return NextResponse.json({ transaction: data }, { status: 201 });
 }
 
-// Treasurer verifies or rejects a pending M-Pesa transaction
 export async function PATCH(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured' }, { status: 503 });
+  }
   const auth = await requirePermission('mpesa.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
@@ -82,50 +80,64 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Valid transaction id and decision are required.' }, { status: 400 });
   }
 
-  const admin = createAdminSupabase();
-  const { data: tx } = await admin.from('mpesa_transactions').select('*').eq('id', txId).maybeSingle();
+  const tx = await dbQueryOne<{
+    id: string;
+    category: string;
+    amount_kes: number;
+    event_id: string | null;
+    project_id: string | null;
+    payment_channel: string;
+    mpesa_receipt_number: string | null;
+    checkout_request_id: string | null;
+  }>(`select * from public.mpesa_transactions where id = $1`, [txId]);
+
   if (!tx) return NextResponse.json({ error: 'Transaction not found.' }, { status: 404 });
 
   const actorUuid = getActorUuid(auth.profile);
 
   if (decision === 'confirm') {
-    await admin
-      .from('mpesa_transactions')
-      .update({
-        status: 'confirmed',
-        treasurer_verified: true,
-        verified_by: actorUuid,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', txId);
+    await dbQuery(
+      `update public.mpesa_transactions
+       set status = 'confirmed', treasurer_verified = true, verified_by = $1, updated_at = now()
+       where id = $2`,
+      [actorUuid, txId]
+    );
 
-    const mappedCategory = ['Missions', 'Evangelism', 'Conferences', 'Projects', 'Offerings', 'Donations', 'Fundraising'].includes(tx.category)
+    const mappedCategory = [
+      'Missions',
+      'Evangelism',
+      'Conferences',
+      'Projects',
+      'Offerings',
+      'Donations',
+      'Fundraising',
+    ].includes(tx.category)
       ? tx.category
       : 'Other';
 
-    await admin.from('financial_collections').insert({
-      collection_date: new Date().toISOString().slice(0, 10),
-      category: mappedCategory,
-      amount_kes: tx.amount_kes,
-      event_id: tx.event_id || null,
-      project_id: tx.project_id || null,
-      payment_method: tx.payment_channel,
-      reference: tx.mpesa_receipt_number || tx.checkout_request_id || tx.id,
-      treasurer_responsible: auth.profile.full_name,
-      verified: true,
-      remarks: 'Verified by Mission Treasurer',
-      created_by: actorUuid,
-    });
+    await dbQuery(
+      `insert into public.financial_collections
+         (collection_date, category, amount_kes, event_id, project_id, payment_method, reference, treasurer_responsible, verified, remarks, created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,true,'Verified by Mission Treasurer',$9)`,
+      [
+        new Date().toISOString().slice(0, 10),
+        mappedCategory,
+        tx.amount_kes,
+        tx.event_id || null,
+        tx.project_id || null,
+        tx.payment_channel,
+        tx.mpesa_receipt_number || tx.checkout_request_id || tx.id,
+        auth.profile.full_name,
+        actorUuid,
+      ]
+    );
   } else {
-    await admin
-      .from('mpesa_transactions')
-      .update({
-        status: 'failed',
-        treasurer_verified: false,
-        verified_by: actorUuid,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', txId);
+    await dbQuery(
+      `update public.mpesa_transactions
+       set status = 'failed', treasurer_verified = false, verified_by = $1, updated_at = now()
+       where id = $2`,
+      [actorUuid, txId]
+    );
   }
 
   await writeAuditLog({

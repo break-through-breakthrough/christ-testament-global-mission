@@ -5,6 +5,7 @@ import { Upload, Trash2, Download, Printer } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { hasPermission, canRectifyExisting } from '@/lib/permissions';
 import { exportAttendanceExcel, exportAttendancePdf } from '@/lib/reports';
+import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import type { AttendanceRecord, EventItem } from '@/lib/types';
 
 export function StudioEventsAttendanceScriptures({
@@ -222,21 +223,18 @@ export function StudioEventsAttendanceScriptures({
 
   if (section === 'events') {
     const uploadPoster = async (file: File, target: 'poster' | 'gallery') => {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('bucket', 'event-posters');
-      const res = await fetch('/api/admin/upload', { method: 'POST', body: fd });
-      const data = await res.json();
+      onSaved('Uploading poster photo...');
+      const res = await uploadFileToMediaStorage(file, 'event-posters');
       if (!res.ok) {
-        onSaved(data.error || 'Poster upload failed.');
+        onSaved(`Error: ${res.error}`);
         return;
       }
       if (target === 'poster') {
-        setEvForm((prev) => ({ ...prev, poster_url: data.url }));
-        onSaved('Poster uploaded to Supabase Storage.');
+        setEvForm((prev) => ({ ...prev, poster_url: res.url }));
+        onSaved('Poster uploaded to Cloudinary.');
       } else {
-        setEvForm((prev) => ({ ...prev, additional_photos: [...prev.additional_photos, data.url] }));
-        onSaved('Additional event photo uploaded.');
+        setEvForm((prev) => ({ ...prev, additional_photos: [...prev.additional_photos, res.url] }));
+        onSaved('Additional event photo uploaded to Cloudinary.');
       }
     };
 
@@ -322,9 +320,10 @@ export function StudioEventsAttendanceScriptures({
                 <Upload className="w-3.5 h-3.5" /> {evForm.poster_url ? 'Replace Poster' : 'Upload Poster'}
                 <input
                   type="file"
-                  accept="image/jpeg,image/jpg,image/png,image/webp"
+                  accept="image/*"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
+                    e.target.value = '';
                     if (f) uploadPoster(f, 'poster');
                   }}
                   className="hidden"
@@ -355,9 +354,10 @@ export function StudioEventsAttendanceScriptures({
                 <Upload className="w-3.5 h-3.5" /> Add Extra Event Photo ({evForm.additional_photos.length})
                 <input
                   type="file"
-                  accept="image/jpeg,image/jpg,image/png,image/webp"
+                  accept="image/*"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
+                    e.target.value = '';
                     if (f) uploadPoster(f, 'gallery');
                   }}
                   className="hidden"

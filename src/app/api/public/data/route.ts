@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getSessionUserProfile } from '@/lib/auth-server';
+import { isCloudinaryConfigured } from '@/lib/cloudinary';
 import { buildRecentFallbackFeed, getDailyPlanForDate, getNairobiToday } from '@/lib/daily-cycle';
 import {
   BROCHURE_FALLBACK_LEADERS,
@@ -13,11 +14,13 @@ import type { OrganizationSettings, ScriptureItem, SermonItem } from '@/lib/type
 export async function GET() {
   const profile = await getSessionUserProfile();
   const todayNairobi = getNairobiToday();
+  const cloudinaryConfigured = isCloudinaryConfigured();
 
-  if (!isServerSupabaseConfigured()) {
+  if (!isDatabaseConfigured()) {
     const fallbackFeed = buildRecentFallbackFeed(todayNairobi, 14);
     return NextResponse.json({
-      supabaseConfigured: false,
+      dbConfigured: false,
+      cloudinaryConfigured,
       user: profile,
       organization: DEFAULT_ORGANIZATION_PLACEHOLDER,
       scriptures: fallbackFeed.scriptures,
@@ -48,58 +51,83 @@ export async function GET() {
 
   try {
     const isLeader = isLeadershipRole(profile?.role);
-    const admin = createAdminSupabase();
-
-    let scripturesQuery = admin.from('scriptures').select('*').order('scripture_date', { ascending: false });
-    let sermonsQuery = admin.from('sermons').select('*').order('sermon_date', { ascending: false });
-    if (!isLeader) {
-      scripturesQuery = scripturesQuery.lte('scripture_date', todayNairobi).limit(120);
-      sermonsQuery = sermonsQuery.lte('sermon_date', todayNairobi).limit(120);
-    } else {
-      scripturesQuery = scripturesQuery.limit(1200);
-      sermonsQuery = sermonsQuery.limit(1200);
-    }
 
     const [
-      orgRes,
-      scripturesRes,
-      eventsRes,
-      leadersRes,
-      deptRes,
-      wMembersRes,
-      wSongsRes,
-      projectsRes,
-      sermonsRes,
-      mediaRes,
-      updatesRes,
-      prayersRes,
-      commentsRes,
-      attendanceRes,
-      impactRes,
-      collectionsRes,
-      expendituresRes,
+      rawOrgRow,
+      scriptureRows,
+      eventRows,
+      leaderRows,
+      deptRows,
+      wMemberRows,
+      wSongRows,
+      projectRows,
+      sermonRows,
+      mediaRows,
+      updateRows,
+      prayerRows,
+      commentRows,
+      attendanceRows,
+      impactRowsRaw,
+      collectionRows,
+      expenditureRows,
     ] = await Promise.all([
-      admin.from('organization_settings').select('*').eq('id', 1).maybeSingle(),
-      scripturesQuery,
-      admin.from('events').select('*').order('event_date', { ascending: false }),
-      admin.from('leaders').select('*').order('hierarchy_rank', { ascending: true }),
-      admin.from('departments').select('*').order('name', { ascending: true }),
-      admin.from('praise_worship_members').select('*').order('full_name', { ascending: true }),
-      admin.from('praise_worship_songs').select('*').order('scheduled_date', { ascending: false }),
-      admin.from('projects').select('*').order('created_at', { ascending: false }),
-      sermonsQuery,
-      admin.from('media_gallery').select('*').order('media_date', { ascending: false }),
-      admin.from('updates').select('*').order('publish_at', { ascending: false }),
-      admin.from('prayer_requests').select('*').order('created_at', { ascending: false }),
-      admin.from('comments').select('*').order('created_at', { ascending: false }),
-      admin.from('public_attendance_view').select('*').order('attendance_date', { ascending: false }).limit(200),
-      admin.from('ministry_impact').select('id,event_id,record_type,record_date,location,count,minister_responsible,follow_up_progress,approved_for_aggregate'),
-      admin.from('financial_collections').select('project_id,amount_kes,verified').eq('verified', true),
-      admin.from('financial_expenditures').select('project_id,amount_kes'),
+      dbQueryOne<OrganizationSettings & Record<string, unknown>>(
+        `select * from public.organization_settings where id = 1`
+      ),
+      isLeader
+        ? dbQuery<ScriptureItem & Record<string, unknown>>(
+            `select * from public.scriptures order by scripture_date desc limit 1200`
+          )
+        : dbQuery<ScriptureItem & Record<string, unknown>>(
+            `select * from public.scriptures where scripture_date <= $1 order by scripture_date desc limit 120`,
+            [todayNairobi]
+          ),
+      dbQuery(`select * from public.events order by event_date desc`),
+      dbQuery<{ is_active: boolean } & Record<string, unknown>>(
+        `select * from public.leaders order by hierarchy_rank asc`
+      ),
+      dbQuery(`select * from public.departments order by name asc`),
+      dbQuery(`select * from public.praise_worship_members order by full_name asc`),
+      dbQuery(`select * from public.praise_worship_songs order by scheduled_date desc`),
+      dbQuery<{ id: string } & Record<string, unknown>>(`select * from public.projects order by created_at desc`),
+      isLeader
+        ? dbQuery<SermonItem & Record<string, unknown>>(
+            `select * from public.sermons order by sermon_date desc limit 1200`
+          )
+        : dbQuery<SermonItem & Record<string, unknown>>(
+            `select * from public.sermons where sermon_date <= $1 order by sermon_date desc limit 120`,
+            [todayNairobi]
+          ),
+      dbQuery(`select * from public.media_gallery order by media_date desc`),
+      dbQuery<{ status: string; publish_at: string } & Record<string, unknown>>(
+        `select * from public.updates order by publish_at desc`
+      ),
+      dbQuery<{ is_public_approved: boolean } & Record<string, unknown>>(
+        `select * from public.prayer_requests order by created_at desc`
+      ),
+      dbQuery<{ status: string } & Record<string, unknown>>(
+        `select * from public.comments order by created_at desc`
+      ),
+      dbQuery<{ status: string } & Record<string, unknown>>(
+        `select * from public.public_attendance_view order by attendance_date desc limit 200`
+      ),
+      dbQuery<{
+        record_type: string;
+        count: number;
+        approved_for_aggregate: boolean;
+      } & Record<string, unknown>>(
+        `select id, event_id, record_type, record_date, location, count, minister_responsible, follow_up_progress, approved_for_aggregate
+         from public.ministry_impact`
+      ),
+      dbQuery<{ project_id: string | null; amount_kes: number }>(
+        `select project_id, amount_kes from public.financial_collections where verified = true`
+      ),
+      dbQuery<{ project_id: string | null; amount_kes: number }>(
+        `select project_id, amount_kes from public.financial_expenditures`
+      ),
     ]);
 
-    const rawOrg = (orgRes.data as OrganizationSettings | null) || DEFAULT_ORGANIZATION_PLACEHOLDER;
-
+    const rawOrg = rawOrgRow || DEFAULT_ORGANIZATION_PLACEHOLDER;
     const sanitizedOrg: OrganizationSettings = {
       ...rawOrg,
       mpesa_config: {
@@ -111,17 +139,17 @@ export async function GET() {
       },
     };
 
-    const projects = (projectsRes.data || []).map((proj) => {
-      const raised = (collectionsRes.data || [])
+    const projects = projectRows.map((proj) => {
+      const raised = collectionRows
         .filter((c) => c.project_id === proj.id)
         .reduce((s, c) => s + Number(c.amount_kes || 0), 0);
-      const spent = (expendituresRes.data || [])
+      const spent = expenditureRows
         .filter((e) => e.project_id === proj.id)
         .reduce((s, e) => s + Number(e.amount_kes || 0), 0);
       return { ...proj, raised_kes: raised, expenditure_kes: spent };
     });
 
-    const impactRows = (impactRes.data || []).filter((r) => isLeader || r.approved_for_aggregate);
+    const impactRows = impactRowsRaw.filter((r) => isLeader || r.approved_for_aggregate);
     const soulsSaved = impactRows
       .filter((r) => r.record_type === 'salvation')
       .reduce((s, r) => s + Number(r.count || 0), 0);
@@ -129,51 +157,42 @@ export async function GET() {
       .filter((r) => r.record_type === 'baptism')
       .reduce((s, r) => s + Number(r.count || 0), 0);
 
-    const visiblePrayers = (prayersRes.data || []).filter(
-      (p) => isLeader || p.is_public_approved === true
-    );
-
-    const visibleComments = (commentsRes.data || []).filter(
-      (c) => isLeader || c.status === 'approved'
-    );
-
-    const visibleUpdates = (updatesRes.data || []).filter(
+    const visiblePrayers = prayerRows.filter((p) => isLeader || p.is_public_approved === true);
+    const visibleComments = commentRows.filter((c) => isLeader || c.status === 'approved');
+    const visibleUpdates = updateRows.filter(
       (u) => isLeader || (u.status === 'published' && new Date(u.publish_at) <= new Date())
     );
+    const visibleLeaders = leaderRows.filter((l) => isLeader || l.is_active);
 
-    const visibleLeaders = (leadersRes.data || []).filter((l) => isLeader || l.is_active);
-
-    // Ensure today's East Africa morning scripture & sermon are always surfaced every morning
     const todayPlan = getDailyPlanForDate(todayNairobi);
-    const dbScriptures = (scripturesRes.data || []) as ScriptureItem[];
-    const hasTodayScripture = dbScriptures.some((s) => s.scripture_date === todayNairobi);
-    const resolvedScriptures = hasTodayScripture ? dbScriptures : [todayPlan.scripture, ...dbScriptures];
+    const hasTodayScripture = scriptureRows.some((s) => s.scripture_date === todayNairobi);
+    const resolvedScriptures = hasTodayScripture ? scriptureRows : [todayPlan.scripture, ...scriptureRows];
 
-    const dbSermons = (sermonsRes.data || []) as SermonItem[];
-    const hasTodaySermon = dbSermons.some((s) => s.sermon_date === todayNairobi);
-    const resolvedSermons = hasTodaySermon ? dbSermons : [todayPlan.sermon, ...dbSermons];
+    const hasTodaySermon = sermonRows.some((s) => s.sermon_date === todayNairobi);
+    const resolvedSermons = hasTodaySermon ? sermonRows : [todayPlan.sermon, ...sermonRows];
 
     return NextResponse.json({
-      supabaseConfigured: true,
+      dbConfigured: true,
+      cloudinaryConfigured,
       user: profile,
       organization: sanitizedOrg,
       scriptures: resolvedScriptures,
-      events: eventsRes.data || [],
+      events: eventRows,
       leaders: visibleLeaders.length ? visibleLeaders : BROCHURE_FALLBACK_LEADERS,
-      departments: deptRes.data || [],
-      worshipMembers: wMembersRes.data?.length ? wMembersRes.data : BROCHURE_FALLBACK_WORSHIP_MEMBERS,
-      worshipSongs: wSongsRes.data || [],
+      departments: deptRows,
+      worshipMembers: wMemberRows.length ? wMemberRows : BROCHURE_FALLBACK_WORSHIP_MEMBERS,
+      worshipSongs: wSongRows,
       projects,
       sermons: resolvedSermons,
-      media: mediaRes.data || [],
+      media: mediaRows,
       updates: visibleUpdates,
       prayerRequests: visiblePrayers,
       comments: visibleComments,
-      attendance: attendanceRes.data || [],
+      attendance: attendanceRows,
       impactSummary: {
         soulsSaved,
         baptisms,
-        totalAttendance: (attendanceRes.data || []).filter((a) => a.status === 'Present').length,
+        totalAttendance: attendanceRows.filter((a) => a.status === 'Present').length,
         records: impactRows,
       },
     });

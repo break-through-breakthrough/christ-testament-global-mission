@@ -6,6 +6,7 @@ import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
 import { isFinanceOfficer, canRectifyExisting } from '@/lib/permissions';
 import { exportFinancialExcel, exportFinancialReportPdf } from '@/lib/reports';
+import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import type { FinancialCollection, FinancialExpenditure, MpesaConfig } from '@/lib/types';
 
 export function StudioFinanceMpesaImpact({
@@ -112,17 +113,14 @@ export function StudioFinanceMpesaImpact({
   if (section === 'finance') {
     const uploadReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
       const f = e.target.files?.[0];
+      e.target.value = '';
       if (!f) return;
-      const fd = new FormData();
-      fd.append('file', f);
-      fd.append('bucket', 'receipts');
-      const res = await fetch('/api/admin/upload', { method: 'POST', body: fd });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        setExpForm((prev) => ({ ...prev, receipt_url: data.url }));
-        onSaved('Receipt uploaded.');
+      const res = await uploadFileToMediaStorage(f, 'receipts');
+      if (res.ok) {
+        setExpForm((prev) => ({ ...prev, receipt_url: res.url }));
+        onSaved('Receipt uploaded to Cloudinary.');
       } else {
-        onSaved(`Error: ${data.error || 'Receipt upload failed.'}`);
+        onSaved(`Error: ${res.error}`);
       }
     };
 

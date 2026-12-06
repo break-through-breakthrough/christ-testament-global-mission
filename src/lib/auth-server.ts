@@ -3,20 +3,49 @@ import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
-import { createAdminSupabase, createServerSupabase, isServerSupabaseConfigured } from './supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from './db';
 import { hasPermission } from './permissions';
 import type { UserProfile } from './types';
 
 export const QUICK_PIN_COOKIE = 'ctgm_manager_pin';
+export const SESSION_COOKIE = 'ctgm_session';
 const LOCAL_SEC_FILE = path.join(process.cwd(), '.ctgm-security.local.json');
 
-function getPinSigningSecret(): string {
-  return process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.INITIAL_LEADERSHIP_AUTH_CODE || 'ctgm-local-pin-signing-secret';
+function getSigningSecret(): string {
+  return (
+    process.env.SESSION_SECRET ||
+    process.env.DATABASE_URL ||
+    process.env.INITIAL_LEADERSHIP_AUTH_CODE ||
+    'ctgm-local-session-signing-secret'
+  );
+}
+
+export function signSessionToken(userId: string, expiresAtMs: number): string {
+  const payload = `${userId}.${expiresAtMs}`;
+  const sig = crypto.createHmac('sha256', getSigningSecret()).update(payload).digest('hex');
+  return `${payload}.${sig}`;
+}
+
+export function verifySessionToken(token: string | undefined): { userId: string } | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [userId, expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!userId || !Number.isFinite(exp) || Date.now() > exp) return null;
+  const payload = `${userId}.${expStr}`;
+  const expected = crypto.createHmac('sha256', getSigningSecret()).update(payload).digest('hex');
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    return { userId };
+  } catch {
+    return null;
+  }
 }
 
 export function signQuickPinToken(expiresAtMs: number): string {
   const payload = `${expiresAtMs}`;
-  const sig = crypto.createHmac('sha256', getPinSigningSecret()).update(payload).digest('hex');
+  const sig = crypto.createHmac('sha256', getSigningSecret()).update(payload).digest('hex');
   return `${payload}.${sig}`;
 }
 
@@ -25,7 +54,7 @@ export function verifyQuickPinToken(token: string | undefined): boolean {
   const [payload, sig] = token.split('.');
   const exp = Number(payload);
   if (!Number.isFinite(exp) || Date.now() > exp) return false;
-  const expected = crypto.createHmac('sha256', getPinSigningSecret()).update(payload).digest('hex');
+  const expected = crypto.createHmac('sha256', getSigningSecret()).update(payload).digest('hex');
   try {
     return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
   } catch {
@@ -34,15 +63,12 @@ export function verifyQuickPinToken(token: string | undefined): boolean {
 }
 
 export async function getManagerPinHash(): Promise<string> {
-  if (isServerSupabaseConfigured()) {
+  if (isDatabaseConfigured()) {
     try {
-      const admin = createAdminSupabase();
-      const { data } = await admin
-        .from('security_settings')
-        .select('manager_pin_hash')
-        .eq('id', 1)
-        .maybeSingle();
-      if (data?.manager_pin_hash) return data.manager_pin_hash;
+      const row = await dbQueryOne<{ manager_pin_hash: string | null }>(
+        `select manager_pin_hash from public.security_settings where id = 1`
+      );
+      if (row?.manager_pin_hash) return row.manager_pin_hash;
     } catch {
       // fall through
     }
@@ -63,17 +89,23 @@ export async function getManagerPinHash(): Promise<string> {
 
 export async function saveManagerPinHash(newPin: string, updatedBy?: string | null) {
   const hash = await bcrypt.hash(newPin, 12);
-  if (isServerSupabaseConfigured()) {
-    const admin = createAdminSupabase();
-    await admin.from('security_settings').upsert({
-      id: 1,
-      leadership_code_hash:
-        (await admin.from('security_settings').select('leadership_code_hash').eq('id', 1).maybeSingle()).data
-          ?.leadership_code_hash || (await bcrypt.hash(process.env.INITIAL_LEADERSHIP_AUTH_CODE || 'CTGM-LEAD-2026', 12)),
-      manager_pin_hash: hash,
-      updated_by: updatedBy || null,
-      updated_at: new Date().toISOString(),
-    });
+  if (isDatabaseConfigured()) {
+    const existing = await dbQueryOne<{ leadership_code_hash: string }>(
+      `select leadership_code_hash from public.security_settings where id = 1`
+    );
+    const codeHash =
+      existing?.leadership_code_hash ||
+      (await bcrypt.hash(process.env.INITIAL_LEADERSHIP_AUTH_CODE || 'CTGM-LEAD-2026', 12));
+
+    await dbQuery(
+      `insert into public.security_settings (id, leadership_code_hash, manager_pin_hash, updated_by, updated_at)
+       values (1, $1, $2, $3, now())
+       on conflict (id) do update set
+         manager_pin_hash = excluded.manager_pin_hash,
+         updated_by = excluded.updated_by,
+         updated_at = now()`,
+      [codeHash, hash, updatedBy || null]
+    );
     return;
   }
 
@@ -115,21 +147,20 @@ export async function getQuickPinManagerProfile(): Promise<UserProfile | null> {
 }
 
 export async function getSessionUserProfile(): Promise<UserProfile | null> {
-  if (isServerSupabaseConfigured()) {
+  if (isDatabaseConfigured()) {
     try {
-      const supabase = await createServerSupabase();
-      const {
-        data: { user },
-        error,
-      } = await supabase.auth.getUser();
-      if (!error && user) {
-        const admin = createAdminSupabase();
-        const { data: profile } = await admin
-          .from('user_profiles')
-          .select('*')
-          .eq('id', user.id)
-          .single();
-        if (profile && profile.is_active) return profile as UserProfile;
+      const cookieStore = await cookies();
+      const token = cookieStore.get(SESSION_COOKIE)?.value;
+      const verified = verifySessionToken(token);
+      if (verified?.userId) {
+        const profile = await dbQueryOne<UserProfile & Record<string, unknown>>(
+          `select id, full_name, email, avatar_url, role, department, position_title,
+                  custom_permissions, notifications_enabled, is_active, created_at
+           from public.user_profiles
+           where id = $1 and is_active = true`,
+          [verified.userId]
+        );
+        if (profile) return profile;
       }
     } catch {
       // fall through to Quick PIN check
@@ -169,18 +200,21 @@ export async function writeAuditLog(params: {
   targetId?: string;
   details?: Record<string, unknown>;
 }) {
-  if (!isServerSupabaseConfigured()) return;
+  if (!isDatabaseConfigured()) return;
   try {
-    const admin = createAdminSupabase();
-    await admin.from('audit_logs').insert({
-      actor_id: params.actor?.id && params.actor.id !== 'manager-quick-pin' ? params.actor.id : null,
-      actor_email: params.actor?.email || null,
-      actor_role: params.actor?.role || null,
-      action: params.action,
-      target_table: params.targetTable || null,
-      target_id: params.targetId || null,
-      details: params.details || {},
-    });
+    await dbQuery(
+      `insert into public.audit_logs (actor_id, actor_email, actor_role, action, target_table, target_id, details)
+       values ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+      [
+        getActorUuid(params.actor),
+        params.actor?.email || null,
+        params.actor?.role || null,
+        params.action,
+        params.targetTable || null,
+        params.targetId || null,
+        JSON.stringify(params.details || {}),
+      ]
+    );
   } catch {
     // Non-blocking audit log write
   }

@@ -1,0 +1,419 @@
+import { neonConfig, Pool, types } from '@neondatabase/serverless';
+
+// Keep PostgreSQL DATE (OID 1082) as 'YYYY-MM-DD' strings instead of UTC Date objects
+types.setTypeParser(1082, (val: string) => val);
+
+// Send pool.query() over low-latency HTTPS fetch in serverless & local environments
+neonConfig.poolQueryViaFetch = true;
+
+declare global {
+  var __ctgmNeonPool: Pool | undefined;
+  var __ctgmSchemaReady: Promise<void> | undefined;
+}
+
+export function getDatabaseUrl(): string {
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.NEON_DATABASE_URL,
+    process.env.POSTGRES_URL,
+  ];
+  for (const raw of candidates) {
+    const val = raw?.trim();
+    if (val && !val.includes('YOUR_') && val.startsWith('postgres')) {
+      return val;
+    }
+  }
+  return '';
+}
+
+export function isDatabaseConfigured(): boolean {
+  return Boolean(getDatabaseUrl());
+}
+
+export function getPool(): Pool {
+  const url = getDatabaseUrl();
+  if (!url) {
+    throw new Error(
+      'Neon database is not configured. Add DATABASE_URL to .env.local or Vercel Environment Variables.'
+    );
+  }
+  if (!globalThis.__ctgmNeonPool) {
+    globalThis.__ctgmNeonPool = new Pool({ connectionString: url });
+  }
+  return globalThis.__ctgmNeonPool;
+}
+
+const BOOTSTRAP_STATEMENTS: string[] = [
+  `create extension if not exists "pgcrypto"`,
+  `create table if not exists public.user_profiles (
+    id uuid primary key default gen_random_uuid(),
+    full_name text not null,
+    email text not null unique,
+    password_hash text,
+    avatar_url text,
+    role text not null default 'viewer',
+    department text,
+    position_title text,
+    custom_permissions jsonb not null default '[]'::jsonb,
+    notifications_enabled boolean not null default true,
+    is_active boolean not null default true,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
+  `alter table public.user_profiles add column if not exists password_hash text`,
+  `create table if not exists public.role_permissions (
+    role text primary key,
+    permissions jsonb not null default '[]'::jsonb,
+    description text
+  )`,
+  `insert into public.role_permissions (role, permissions, description) values
+    ('super_administrator', '["*"]', 'Full platform governance, security settings, user roles, and audit logs'),
+    ('administrator', '["org.manage","events.manage","attendance.manage","attendance.view_phones","scriptures.manage","leaders.manage","departments.manage","projects.manage","sermons.manage","media.manage","updates.manage","comments.moderate","prayers.view","reports.export","theme.manage","users.manage","security.manage"]', 'Full operational and editorial management'),
+    ('general_secretary', '["events.manage","attendance.manage","attendance.view_phones","updates.manage","leaders.manage","reports.export","comments.moderate"]', 'Minutes, attendance registers, official notices, and reports'),
+    ('treasurer', '["finance.manage","mpesa.manage","projects.finance","reports.export"]', 'Collections, expenditures, M-Pesa verification, and financial reports'),
+    ('pastor_minister', '["scriptures.manage","sermons.manage","prayers.view","impact.manage","events.view","updates.manage"]', 'Word ministry, prayer care, souls saved, and baptisms'),
+    ('department_leader', '["praise_worship.manage","departments.manage","events.view","media.manage"]', 'Departmental rosters, rehearsals, worship schedules, and activities'),
+    ('authorized_editor', '["scriptures.manage","events.manage","media.manage","sermons.manage","updates.manage","comments.moderate"]', 'Approved content publishing and media updates'),
+    ('viewer', '["public.view","notes.own"]', 'Standard registered member with private My Notes and profile')
+  on conflict (role) do nothing`,
+  `create table if not exists public.security_settings (
+    id integer primary key default 1 check (id = 1),
+    leadership_code_hash text not null,
+    manager_pin_hash text,
+    updated_by uuid,
+    updated_at timestamptz not null default now()
+  )`,
+  `alter table public.security_settings add column if not exists manager_pin_hash text`,
+  `create table if not exists public.audit_logs (
+    id uuid primary key default gen_random_uuid(),
+    actor_id uuid,
+    actor_email text,
+    actor_role text,
+    action text not null,
+    target_table text,
+    target_id text,
+    details jsonb default '{}'::jsonb,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.organization_settings (
+    id integer primary key default 1 check (id = 1),
+    name text not null default 'CHRIST TESTAMENT GLOBAL MISSION',
+    short_name text not null default 'CTGM',
+    motto text not null default 'Walk with God, Obey with Humility and Build with Wisdom.',
+    vision text not null default 'Transforming our generation into great people by the Gospel.',
+    mission text not null default 'Turning an ordinary man into a superbeing by the Gospel.',
+    core_values jsonb not null default '["Fellowship — Creating strong spiritual and community bonds among members.","Growth in Word — Teaching and learning the Bible thoroughly for spiritual maturity.","Evangelism — Spreading the Gospel to reach souls and transform communities.","Love and Unity — Encouraging care, compassion, and togetherness among all believers."]'::jsonb,
+    ministry_history text not null default 'Christ Testament Global Mission began in April 2022 as a small gathering of five students in a high school called Itete Secondary School, brought together by their shared passion for God and desire to make a meaningful difference. Under the leadership of Ap. Fred Nyongesa (Arch Founder), the group overcame early challenges, welcomed new members, and grew into an influential, impactful Christian ministry marked by love, purpose, and unwavering faith.',
+    about_text text not null default 'Christ Testament Global Mission is a Gospel-centered ministry rooted in Scripture, fellowship, evangelism, and servant leadership.',
+    statement_of_faith text not null default 'We believe in the Holy Scriptures (Old and New Testaments) as the inspired Word of God, salvation by grace through faith in Jesus Christ, water baptism, the transforming work of the Holy Spirit, and the Great Commission.',
+    objectives jsonb not null default '["Fellowship: Creating strong spiritual and community bonds among members.","Growth in Word: Teaching and learning the Bible thoroughly for spiritual maturity.","Evangelism: Spreading the Gospel to reach souls and transform communities.","Love and Unity: Encouraging care, compassion, and togetherness among all believers."]'::jsonb,
+    logo_url text,
+    logo_width_px integer not null default 48,
+    official_email text not null default 'frednyongesa26@gmail.com',
+    official_contact_phone text not null default '0742834902',
+    physical_location text not null default 'Originated at Itete Secondary School (Official Sanctuary & Ministry Contact: 0742834902)',
+    service_times jsonb not null default '[{"day":"Sunday Main Worship","time":"9:00 AM – 12:30 PM"},{"day":"Midweek Word & Prayer","time":"Wednesday 5:30 PM – 7:00 PM"}]'::jsonb,
+    social_links jsonb not null default '{"youtube":"","facebook":"","whatsapp_channel":"","instagram":""}'::jsonb,
+    mpesa_config jsonb not null default '{"paybill_number":"","paybill_account_label":"","till_number":"","till_name":"","treasurer_name":"","treasurer_public_payment_number":"","treasurer_number_approved_public":false,"other_methods":""}'::jsonb,
+    theme_config jsonb not null default '{"mode":"light","primary":"#1E293B","secondary":"#8B6F3E","accent":"#8B6F3E","background":"#FAF9F6","surface":"#FFFFFF","text":"#18181B","navigation":"#161E2E","buttons":"#1E293B","footer":"#111827","font_scale":"standard"}'::jsonb,
+    updated_at timestamptz not null default now()
+  )`,
+  `insert into public.organization_settings (id) values (1) on conflict (id) do nothing`,
+  `create table if not exists public.scriptures (
+    id uuid primary key default gen_random_uuid(),
+    bible_book text not null,
+    chapter_verse text not null,
+    scripture_text text not null,
+    translation text not null default 'KJV',
+    copyright_notice text,
+    scripture_date date not null,
+    reflection text,
+    is_scheduled boolean not null default true,
+    created_by uuid,
+    created_at timestamptz not null default now()
+  )`,
+  `create index if not exists idx_scriptures_date on public.scriptures(scripture_date desc)`,
+  `create table if not exists public.leaders (
+    id uuid primary key default gen_random_uuid(),
+    full_name text not null,
+    official_position text not null,
+    hierarchy_rank integer not null default 10,
+    department text not null,
+    photo_url text,
+    biography text,
+    responsibilities text,
+    ministry_experience text,
+    approved_public_contact text,
+    is_active boolean not null default true,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.departments (
+    id uuid primary key default gen_random_uuid(),
+    name text not null unique,
+    leader_name text,
+    description text,
+    rehearsal_schedule text,
+    worship_schedule text,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.praise_worship_members (
+    id uuid primary key default gen_random_uuid(),
+    full_name text not null,
+    role_instrument text not null,
+    voice_section text,
+    is_active boolean not null default true,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.praise_worship_songs (
+    id uuid primary key default gen_random_uuid(),
+    title text not null,
+    musical_key text,
+    tempo text,
+    lead_minister text,
+    scheduled_date date,
+    notes text,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.events (
+    id uuid primary key default gen_random_uuid(),
+    title text not null,
+    description text,
+    theme text,
+    event_date date not null,
+    start_time text,
+    end_time text,
+    venue text not null,
+    main_speaker text,
+    participating_ministers jsonb not null default '[]'::jsonb,
+    poster_url text,
+    poster_position text not null default 'center center',
+    additional_photos jsonb not null default '[]'::jsonb,
+    video_links jsonb not null default '[]'::jsonb,
+    status text not null default 'upcoming',
+    created_by uuid,
+    created_at timestamptz not null default now()
+  )`,
+  `create index if not exists idx_events_date on public.events(event_date desc)`,
+  `create table if not exists public.attendance_records (
+    id uuid primary key default gen_random_uuid(),
+    participant_name text not null,
+    participant_name_normalized text generated always as (lower(trim(participant_name))) stored,
+    church_name text not null,
+    church_location text,
+    phone_number text,
+    event_id uuid references public.events(id) on delete set null,
+    meeting_title text not null,
+    attendance_date date not null,
+    status text not null default 'Present',
+    category text not null default 'Member',
+    remarks text,
+    recorded_by uuid,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    unique (participant_name_normalized, meeting_title, attendance_date)
+  )`,
+  `create index if not exists idx_attendance_date on public.attendance_records(attendance_date desc)`,
+  `create or replace view public.public_attendance_view as
+    select id, participant_name, church_name, church_location, event_id, meeting_title, attendance_date, status, category
+    from public.attendance_records`,
+  `create table if not exists public.projects (
+    id uuid primary key default gen_random_uuid(),
+    name text not null,
+    description text,
+    location text,
+    objectives text,
+    project_leader text,
+    budget_kes numeric(14,2) not null default 0,
+    start_date date,
+    expected_completion_date date,
+    photos jsonb not null default '[]'::jsonb,
+    videos jsonb not null default '[]'::jsonb,
+    progress_reports jsonb not null default '[]'::jsonb,
+    status text not null default 'active',
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.financial_collections (
+    id uuid primary key default gen_random_uuid(),
+    collection_date date not null,
+    category text not null,
+    amount_kes numeric(14,2) not null check (amount_kes > 0),
+    event_id uuid references public.events(id) on delete set null,
+    project_id uuid references public.projects(id) on delete set null,
+    payment_method text not null,
+    reference text not null,
+    treasurer_responsible text,
+    verified boolean not null default false,
+    remarks text,
+    created_by uuid,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.financial_expenditures (
+    id uuid primary key default gen_random_uuid(),
+    expenditure_date date not null,
+    purpose text not null,
+    amount_kes numeric(14,2) not null check (amount_kes > 0),
+    recipient_supplier text not null,
+    responsible_person text not null,
+    event_id uuid references public.events(id) on delete set null,
+    project_id uuid references public.projects(id) on delete set null,
+    receipt_url text,
+    remarks text,
+    created_by uuid,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.mpesa_transactions (
+    id uuid primary key default gen_random_uuid(),
+    merchant_request_id text,
+    checkout_request_id text unique,
+    category text not null,
+    payment_channel text not null,
+    amount_kes numeric(14,2) not null,
+    phone_number text not null,
+    project_id uuid references public.projects(id) on delete set null,
+    event_id uuid references public.events(id) on delete set null,
+    status text not null default 'pending',
+    mpesa_receipt_number text,
+    result_desc text,
+    treasurer_verified boolean not null default false,
+    verified_by uuid,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.ministry_impact (
+    id uuid primary key default gen_random_uuid(),
+    event_id uuid references public.events(id) on delete set null,
+    record_type text not null,
+    record_date date not null,
+    location text not null,
+    count integer not null default 1 check (count >= 0),
+    minister_responsible text,
+    follow_up_progress text,
+    private_notes text,
+    approved_for_aggregate boolean not null default true,
+    created_by uuid,
+    created_at timestamptz not null default now()
+  )`,
+  `alter table public.ministry_impact add column if not exists created_by uuid`,
+  `create table if not exists public.sermons (
+    id uuid primary key default gen_random_uuid(),
+    title text not null,
+    preacher text not null,
+    sermon_date date not null,
+    bible_reference text,
+    description text,
+    youtube_url text,
+    facebook_url text,
+    audio_url text,
+    sermon_notes text,
+    category text not null default 'General',
+    created_by uuid,
+    created_at timestamptz not null default now()
+  )`,
+  `alter table public.sermons add column if not exists created_by uuid`,
+  `create table if not exists public.media_gallery (
+    id uuid primary key default gen_random_uuid(),
+    title text not null,
+    category text not null,
+    media_type text not null default 'image',
+    media_url text not null,
+    platform text,
+    caption text,
+    media_date date not null default current_date,
+    created_by uuid,
+    created_at timestamptz not null default now()
+  )`,
+  `alter table public.media_gallery add column if not exists created_by uuid`,
+  `create table if not exists public.updates (
+    id uuid primary key default gen_random_uuid(),
+    title text not null,
+    category text not null,
+    body text not null,
+    status text not null default 'published',
+    publish_at timestamptz not null default now(),
+    author_name text,
+    created_by uuid,
+    created_at timestamptz not null default now()
+  )`,
+  `alter table public.updates add column if not exists created_by uuid`,
+  `create table if not exists public.prayer_requests (
+    id uuid primary key default gen_random_uuid(),
+    submitter_name text,
+    category text not null,
+    request_text text not null,
+    request_date date not null default current_date,
+    is_public_approved boolean not null default false,
+    status text not null default 'received',
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.comments (
+    id uuid primary key default gen_random_uuid(),
+    target_type text not null,
+    target_id text not null,
+    parent_id uuid references public.comments(id) on delete cascade,
+    author_name text not null,
+    body text not null,
+    status text not null default 'pending',
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.user_notes (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null,
+    title text not null,
+    scripture_reference text,
+    category text not null default 'Bible Study',
+    content text not null,
+    is_shared boolean not null default false,
+    updated_at timestamptz not null default now(),
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.contact_messages (
+    id uuid primary key default gen_random_uuid(),
+    sender_name text not null,
+    sender_email text,
+    subject text,
+    message text not null,
+    created_at timestamptz not null default now()
+  )`,
+];
+
+export async function ensureDbSchema(): Promise<void> {
+  if (!isDatabaseConfigured()) return;
+  if (!globalThis.__ctgmSchemaReady) {
+    globalThis.__ctgmSchemaReady = (async () => {
+      const pool = getPool();
+      const check = await pool.query<{ exists: boolean }>(
+        `select exists(
+          select 1 from information_schema.columns
+          where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'password_hash'
+        ) as exists`
+      );
+      if (check.rows[0]?.exists) return;
+
+      for (const stmt of BOOTSTRAP_STATEMENTS) {
+        await pool.query(stmt);
+      }
+    })().catch((err) => {
+      globalThis.__ctgmSchemaReady = undefined;
+      throw err;
+    });
+  }
+  await globalThis.__ctgmSchemaReady;
+}
+
+export async function dbQuery<T extends Record<string, unknown> = Record<string, unknown>>(
+  text: string,
+  params: unknown[] = []
+): Promise<T[]> {
+  await ensureDbSchema();
+  const pool = getPool();
+  const res = await pool.query<T>(text, params);
+  return res.rows;
+}
+
+export async function dbQueryOne<T extends Record<string, unknown> = Record<string, unknown>>(
+  text: string,
+  params: unknown[] = []
+): Promise<T | null> {
+  const rows = await dbQuery<T>(text, params);
+  return rows[0] || null;
+}

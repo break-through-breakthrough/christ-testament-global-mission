@@ -21,7 +21,7 @@ const NAV_LINKS = [
 
 export function SiteHeader() {
   const pathname = usePathname();
-  const { organization, user, supabaseConfigured } = usePortal();
+  const { organization, user, dbConfigured } = usePortal();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
 
@@ -41,14 +41,11 @@ export function SiteHeader() {
 
   return (
     <>
-      {!supabaseConfigured && (
+      {!dbConfigured && (
         <div className="bg-amber-950 text-amber-100 text-xs px-4 py-2 text-center border-b border-amber-800 no-print">
-          <strong>Setup Notice:</strong> Supabase credentials are not yet configured in{' '}
+          <strong>Setup Notice:</strong> Neon database is not yet configured in{' '}
           <code className="font-mono-data">.env.local</code>. Add{' '}
-          <code className="font-mono-data">NEXT_PUBLIC_SUPABASE_URL</code>,{' '}
-          <code className="font-mono-data">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>, and{' '}
-          <code className="font-mono-data">SUPABASE_SERVICE_ROLE_KEY</code>, and run{' '}
-          <code className="font-mono-data">supabase/migrations/001_initial_schema.sql</code> to enable live persistence.
+          <code className="font-mono-data">DATABASE_URL</code> (and Cloudinary credentials for photos) to enable live persistence and uploads.
         </div>
       )}
 

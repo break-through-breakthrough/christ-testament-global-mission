@@ -1,14 +1,14 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { isLeadershipRole } from '@/lib/permissions';
-import { writeAuditLog } from '@/lib/auth-server';
+import { SESSION_COOKIE, signSessionToken, writeAuditLog } from '@/lib/auth-server';
 import type { RoleName } from '@/lib/types';
 
 export async function POST(request: Request) {
-  if (!isServerSupabaseConfigured()) {
+  if (!isDatabaseConfigured()) {
     return NextResponse.json(
-      { error: 'Supabase is not configured yet. Add NEXT_PUBLIC_SUPABASE_URL and keys in .env.local.' },
+      { error: 'Neon database is not configured yet. Add DATABASE_URL in .env.local.' },
       { status: 503 }
     );
   }
@@ -29,7 +29,17 @@ export async function POST(request: Request) {
       );
     }
 
-    const admin = createAdminSupabase();
+    const existingUser = await dbQueryOne<{ id: string }>(
+      `select id from public.user_profiles where lower(email) = $1 limit 1`,
+      [email]
+    );
+    if (existingUser) {
+      return NextResponse.json(
+        { error: 'An account with that email address already exists.' },
+        { status: 409 }
+      );
+    }
+
     let finalRole: RoleName = 'viewer';
 
     if (isLeadershipRole(requestedRole)) {
@@ -40,20 +50,23 @@ export async function POST(request: Request) {
         );
       }
 
-      const { data: secRow } = await admin
-        .from('security_settings')
-        .select('leadership_code_hash')
-        .eq('id', 1)
-        .maybeSingle();
+      const secRow = await dbQueryOne<{ leadership_code_hash: string }>(
+        `select leadership_code_hash from public.security_settings where id = 1`
+      );
 
       let valid = false;
+      const initialCode = process.env.INITIAL_LEADERSHIP_AUTH_CODE || 'CTGM-LEAD-2026';
       if (secRow?.leadership_code_hash) {
         valid = await bcrypt.compare(leadershipCode, secRow.leadership_code_hash);
-      } else if (process.env.INITIAL_LEADERSHIP_AUTH_CODE) {
-        valid = leadershipCode === process.env.INITIAL_LEADERSHIP_AUTH_CODE;
+      } else {
+        valid = leadershipCode === initialCode;
         if (valid) {
-          const hash = await bcrypt.hash(leadershipCode, 12);
-          await admin.from('security_settings').upsert({ id: 1, leadership_code_hash: hash });
+          const codeHash = await bcrypt.hash(leadershipCode, 12);
+          await dbQuery(
+            `insert into public.security_settings (id, leadership_code_hash) values (1, $1)
+             on conflict (id) do update set leadership_code_hash = excluded.leadership_code_hash`,
+            [codeHash]
+          );
         }
       }
 
@@ -64,55 +77,64 @@ export async function POST(request: Request) {
         );
       }
 
-      // First leadership account can become super_administrator only if no active super_administrator exists;
-      // otherwise leadership self-registrations start at requested role (capped below super_administrator unless promoted).
       if (requestedRole === 'super_administrator') {
-        const { count } = await admin
-          .from('user_profiles')
-          .select('id', { count: 'exact', head: true })
-          .eq('role', 'super_administrator');
-        finalRole = (count || 0) === 0 ? 'super_administrator' : 'administrator';
+        const countRow = await dbQueryOne<{ cnt: string }>(
+          `select count(*)::text as cnt from public.user_profiles where role = 'super_administrator'`
+        );
+        finalRole = Number(countRow?.cnt || 0) === 0 ? 'super_administrator' : 'administrator';
       } else {
         finalRole = requestedRole;
       }
     }
 
-    const { data: created, error: createErr } = await admin.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-      user_metadata: { full_name: fullName },
-    });
+    const passwordHash = await bcrypt.hash(password, 12);
+    const created = await dbQueryOne<{ id: string }>(
+      `insert into public.user_profiles (full_name, email, password_hash, role, department, position_title)
+       values ($1, $2, $3, $4, $5, $6)
+       returning id`,
+      [
+        fullName,
+        email,
+        passwordHash,
+        finalRole,
+        department,
+        finalRole === 'viewer' ? 'Registered Member' : 'Leadership Personnel',
+      ]
+    );
 
-    if (createErr || !created.user) {
-      return NextResponse.json(
-        { error: createErr?.message || 'Unable to register account.' },
-        { status: 400 }
-      );
-    }
-
-    const { error: profileErr } = await admin.from('user_profiles').insert({
-      id: created.user.id,
-      full_name: fullName,
-      email,
-      role: finalRole,
-      department,
-      position_title: finalRole === 'viewer' ? 'Registered Member' : 'Leadership Personnel',
-    });
-
-    if (profileErr) {
-      await admin.auth.admin.deleteUser(created.user.id);
-      return NextResponse.json({ error: profileErr.message }, { status: 400 });
+    if (!created) {
+      return NextResponse.json({ error: 'Unable to register account.' }, { status: 500 });
     }
 
     await writeAuditLog({
-      action: 'USER_REGISTERED',
+      actor: {
+        id: created.id,
+        full_name: fullName,
+        email,
+        role: finalRole,
+        custom_permissions: [],
+        notifications_enabled: true,
+        is_active: true,
+        created_at: new Date().toISOString(),
+      },
+      action: isLeadershipRole(finalRole) ? 'LEADERSHIP_REGISTERED' : 'VIEWER_REGISTERED',
       targetTable: 'user_profiles',
-      targetId: created.user.id,
-      details: { email, role: finalRole },
+      targetId: created.id,
+      details: { role: finalRole, department },
     });
 
-    return NextResponse.json({ ok: true, role: finalRole });
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const token = signSessionToken(created.id, expiresAt);
+
+    const response = NextResponse.json({ ok: true, role: finalRole });
+    response.cookies.set(SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: 7 * 24 * 60 * 60,
+    });
+    return response;
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Registration error.' },

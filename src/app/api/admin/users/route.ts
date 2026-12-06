@@ -1,26 +1,32 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { requirePermission, writeAuditLog } from '@/lib/auth-server';
 
 export async function GET() {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
   const auth = await requirePermission('users.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-  const admin = createAdminSupabase();
-  const [{ data: users }, { data: rolePermissions }, { data: auditLogs }] = await Promise.all([
-    admin.from('user_profiles').select('*').order('created_at', { ascending: false }),
-    admin.from('role_permissions').select('*'),
-    admin.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
+  const [users, rolePermissions, auditLogs] = await Promise.all([
+    dbQuery(
+      `select id, full_name, email, avatar_url, role, department, position_title,
+              custom_permissions, notifications_enabled, is_active, created_at
+       from public.user_profiles
+       order by created_at desc`
+    ),
+    dbQuery(`select * from public.role_permissions`),
+    dbQuery(`select * from public.audit_logs order by created_at desc limit 50`),
   ]);
 
-  return NextResponse.json({
-    users: users || [],
-    rolePermissions: rolePermissions || [],
-    auditLogs: auditLogs || [],
-  });
+  return NextResponse.json({ users, rolePermissions, auditLogs });
 }
 
 export async function PATCH(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
   const auth = await requirePermission('users.manage');
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
@@ -30,7 +36,6 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'userId is required.' }, { status: 400 });
   }
 
-  // Only super_administrator can assign super_administrator
   if (body.role === 'super_administrator' && auth.profile.role !== 'super_administrator') {
     return NextResponse.json(
       { error: 'Only a Super Administrator can assign the Super Administrator role.' },
@@ -38,32 +43,38 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const updateFields: Record<string, unknown> = {
-    updated_at: new Date().toISOString(),
+  const sets: string[] = ['updated_at = now()'];
+  const params: unknown[] = [];
+
+  const pushSet = (col: string, val: unknown, isJson = false) => {
+    params.push(isJson ? JSON.stringify(val) : val);
+    sets.push(`${col} = $${params.length}${isJson ? '::jsonb' : ''}`);
   };
-  if (body.role !== undefined) updateFields.role = body.role;
-  if (body.department !== undefined) updateFields.department = body.department;
-  if (body.position_title !== undefined) updateFields.position_title = body.position_title;
-  if (body.custom_permissions !== undefined) updateFields.custom_permissions = body.custom_permissions;
-  if (body.is_active !== undefined) updateFields.is_active = Boolean(body.is_active);
 
-  const admin = createAdminSupabase();
-  const { data, error } = await admin
-    .from('user_profiles')
-    .update(updateFields)
-    .eq('id', userId)
-    .select('*')
-    .single();
+  if (body.role !== undefined) pushSet('role', body.role);
+  if (body.department !== undefined) pushSet('department', body.department);
+  if (body.position_title !== undefined) pushSet('position_title', body.position_title);
+  if (body.custom_permissions !== undefined) pushSet('custom_permissions', body.custom_permissions, true);
+  if (body.is_active !== undefined) pushSet('is_active', Boolean(body.is_active));
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  params.push(userId);
+  const updated = await dbQueryOne(
+    `update public.user_profiles
+     set ${sets.join(', ')}
+     where id = $${params.length}
+     returning id, full_name, email, avatar_url, role, department, position_title, custom_permissions, notifications_enabled, is_active, created_at`,
+    params
+  );
+
+  if (!updated) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
 
   await writeAuditLog({
     actor: auth.profile,
     action: 'USER_ROLE_UPDATED',
     targetTable: 'user_profiles',
     targetId: userId,
-    details: updateFields,
+    details: { role: body.role, custom_permissions: body.custom_permissions, is_active: body.is_active },
   });
 
-  return NextResponse.json({ user: data });
+  return NextResponse.json({ user: updated });
 }

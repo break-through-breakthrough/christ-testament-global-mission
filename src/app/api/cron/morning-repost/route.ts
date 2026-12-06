@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createAdminSupabase, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getDailyPlanForDate, getNairobiToday } from '@/lib/daily-cycle';
 
 export async function GET(request: Request) {
@@ -11,66 +11,83 @@ export async function GET(request: Request) {
     }
   }
 
-  if (!isServerSupabaseConfigured()) {
-    return NextResponse.json({ ok: false, reason: 'Supabase not configured' }, { status: 200 });
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ ok: false, reason: 'Neon database not configured' }, { status: 200 });
   }
 
   const today = getNairobiToday();
-  const admin = createAdminSupabase();
   const fallback = getDailyPlanForDate(today);
 
-  const [{ data: dbSc }, { data: dbSr }] = await Promise.all([
-    admin.from('scriptures').select('*').eq('scripture_date', today).limit(1).maybeSingle(),
-    admin.from('sermons').select('*').eq('sermon_date', today).limit(1).maybeSingle(),
+  const [dbSc, dbSr] = await Promise.all([
+    dbQueryOne<{
+      bible_book: string;
+      chapter_verse: string;
+      scripture_text: string;
+      translation: string;
+      copyright_notice: string | null;
+      reflection: string | null;
+    }>(`select * from public.scriptures where scripture_date = $1 limit 1`, [today]),
+    dbQueryOne<{
+      title: string;
+      preacher: string;
+      bible_reference: string | null;
+      description: string | null;
+      sermon_notes: string | null;
+      category: string;
+    }>(`select * from public.sermons where sermon_date = $1 limit 1`, [today]),
   ]);
 
   const sc = dbSc || fallback.scripture;
   const sr = dbSr || fallback.sermon;
 
   if (!dbSc) {
-    await admin.from('scriptures').insert({
-      bible_book: sc.bible_book,
-      chapter_verse: sc.chapter_verse,
-      scripture_text: sc.scripture_text,
-      translation: sc.translation,
-      copyright_notice: sc.copyright_notice || 'Public Domain (KJV)',
-      scripture_date: today,
-      reflection: sc.reflection || '',
-      is_scheduled: true,
-    });
+    await dbQuery(
+      `insert into public.scriptures
+         (bible_book, chapter_verse, scripture_text, translation, copyright_notice, scripture_date, reflection, is_scheduled)
+       values ($1,$2,$3,$4,$5,$6,$7,true)`,
+      [
+        sc.bible_book,
+        sc.chapter_verse,
+        sc.scripture_text,
+        sc.translation,
+        sc.copyright_notice || 'Public Domain (KJV)',
+        today,
+        sc.reflection || '',
+      ]
+    );
   }
 
   if (!dbSr) {
-    await admin.from('sermons').insert({
-      title: sr.title,
-      preacher: sr.preacher,
-      sermon_date: today,
-      bible_reference: sr.bible_reference || `${sc.bible_book} ${sc.chapter_verse}`,
-      description: sr.description || '',
-      sermon_notes: sr.sermon_notes || '',
-      category: sr.category || 'Morning Word',
-    });
+    await dbQuery(
+      `insert into public.sermons
+         (title, preacher, sermon_date, bible_reference, description, sermon_notes, category)
+       values ($1,$2,$3,$4,$5,$6,$7)`,
+      [
+        sr.title,
+        sr.preacher,
+        today,
+        sr.bible_reference || `${sc.bible_book} ${sc.chapter_verse}`,
+        sr.description || '',
+        sr.sermon_notes || '',
+        sr.category || 'Morning Word',
+      ]
+    );
   }
 
   const headline = `Morning Word (${today}): ${sc.bible_book} ${sc.chapter_verse}`;
-  const { data: existingUpdate } = await admin
-    .from('updates')
-    .select('id')
-    .eq('title', headline)
-    .limit(1)
-    .maybeSingle();
+  const existingUpdate = await dbQueryOne<{ id: string }>(
+    `select id from public.updates where title = $1 limit 1`,
+    [headline]
+  );
 
   let updatePosted = false;
   if (!existingUpdate) {
-    const { error } = await admin.from('updates').insert({
-      title: headline,
-      category: 'Important notice',
-      body: `"${sc.scripture_text}" — Morning Sermon: ${sr.title} (${sr.preacher}). ${sr.description || ''}`,
-      status: 'published',
-      publish_at: new Date().toISOString(),
-      author_name: 'CTGM Morning Devotional Auto-Repost',
-    });
-    updatePosted = !error;
+    await dbQuery(
+      `insert into public.updates (title, category, body, status, publish_at, author_name)
+       values ($1, 'Important notice', $2, 'published', now(), 'CTGM Morning Devotional Auto-Repost')`,
+      [headline, `"${sc.scripture_text}" — Morning Sermon: ${sr.title} (${sr.preacher}). ${sr.description || ''}`]
+    );
+    updatePosted = true;
   }
 
   return NextResponse.json({
