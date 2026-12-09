@@ -1,0 +1,56 @@
+{
+  "name": "ctgm-desktop",
+  "version": "1.0.0",
+  "description": "Christ Testament Global Mission — Official Windows Desktop Software",
+  "main": "main.js",
+  "author": "Christ Testament Global Mission",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build:exe": "node build-icon.js && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12",
+    "png-to-ico": "^2.1.8"
+  },
+  "build": {
+    "appId": "org.ctgm.ministry.desktop",
+    "productName": "Christ Testament Global Mission",
+    "copyright": "Copyright © 2026 Christ Testament Global Mission",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "offline.html",
+      "package.json",
+      "build/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "CTGM-Ministry-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Christ Testament Global Mission",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "runAfterFinish": true
+    }
+  }
+}
