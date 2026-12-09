@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import {
   QUICK_PIN_COOKIE,
+  SESSION_COOKIE,
   getManagerPinHash,
   signQuickPinToken,
   writeAuditLog,
@@ -32,6 +33,8 @@ export async function POST(request: Request) {
     });
 
     const res = NextResponse.json({ ok: true });
+    // Keep Manager Quick PIN session cleanly separate from ordinary member cookies
+    res.cookies.delete(SESSION_COOKIE);
     res.cookies.set(QUICK_PIN_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',

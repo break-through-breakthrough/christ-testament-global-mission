@@ -43,6 +43,7 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'social_links',
     'mpesa_config',
     'theme_config',
+    'section_visibility',
     'updated_at',
   ]),
   scriptures: new Set([
@@ -53,6 +54,11 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'copyright_notice',
     'scripture_date',
     'reflection',
+    'prayer_title',
+    'prayer_points',
+    'prayer_text',
+    'contributor_name',
+    'visibility',
     'is_scheduled',
     'created_by',
   ]),
@@ -71,6 +77,7 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'additional_photos',
     'video_links',
     'status',
+    'visibility',
     'created_by',
   ]),
   leaders: new Set([
@@ -101,6 +108,7 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'videos',
     'progress_reports',
     'status',
+    'visibility',
   ]),
   sermons: new Set([
     'title',
@@ -113,6 +121,7 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'audio_url',
     'sermon_notes',
     'category',
+    'visibility',
     'created_by',
   ]),
   media_albums: new Set(['title', 'description', 'album_date', 'category', 'cover_url', 'is_published', 'created_by', 'updated_at']),
@@ -132,6 +141,10 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
   ministry_impact: new Set([
     'event_id',
     'record_type',
+    'title',
+    'description',
+    'category',
+    'photos',
     'record_date',
     'location',
     'count',
@@ -139,6 +152,7 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'follow_up_progress',
     'private_notes',
     'approved_for_aggregate',
+    'visibility',
     'created_by',
   ]),
   prayer_requests: new Set(['submitter_name', 'category', 'request_text', 'request_date', 'is_public_approved', 'status']),
@@ -152,6 +166,8 @@ const JSONB_COLUMNS = new Set([
   'social_links',
   'mpesa_config',
   'theme_config',
+  'section_visibility',
+  'prayer_points',
   'participating_ministers',
   'additional_photos',
   'video_links',
@@ -202,6 +218,9 @@ export async function POST(request: Request) {
     const dataObj: Record<string, unknown> = { ...payload };
     if (allowedCols.has('created_by') && dataObj.created_by === undefined) {
       dataObj.created_by = actorUuid;
+    }
+    if (table === 'ministry_impact' && dataObj.visibility !== undefined && dataObj.approved_for_aggregate === undefined) {
+      dataObj.approved_for_aggregate = dataObj.visibility === 'published';
     }
 
     const cols: string[] = [];
@@ -301,6 +320,9 @@ export async function PATCH(request: Request) {
     if (table === 'organization_settings' && payload.mpesa_config && Object.keys(payload).length === 1) {
       perm = 'mpesa.manage';
     }
+    if (table === 'organization_settings' && payload.section_visibility && Object.keys(payload).length === 1) {
+      perm = 'sections.publish';
+    }
 
     const allowedCols = TABLE_COLUMNS[table];
     if (!perm || !allowedCols) {
@@ -310,7 +332,12 @@ export async function PATCH(request: Request) {
     const auth = await requirePermission(perm);
     if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    if (!canRectifyExisting(auth.profile)) {
+    const sectionEditableTables = new Set(['ministry_impact', 'projects', 'scriptures', 'media_albums', 'media_gallery']);
+    if (
+      !canRectifyExisting(auth.profile) &&
+      !sectionEditableTables.has(table) &&
+      !(table === 'organization_settings' && payload.section_visibility)
+    ) {
       return NextResponse.json(
         { error: 'Only the Manager or a permitted leader can edit existing records. You may key in new information.' },
         { status: 403 }
@@ -321,7 +348,10 @@ export async function PATCH(request: Request) {
     if (!targetId) return NextResponse.json({ error: 'Record id is required.' }, { status: 400 });
 
     const dataObj: Record<string, unknown> =
-      table === 'organization_settings' ? { ...payload, updated_at: new Date().toISOString() } : payload;
+      table === 'organization_settings' ? { ...payload, updated_at: new Date().toISOString() } : { ...payload };
+    if (table === 'ministry_impact' && dataObj.visibility !== undefined && dataObj.approved_for_aggregate === undefined) {
+      dataObj.approved_for_aggregate = dataObj.visibility === 'published';
+    }
 
     // Fallback items (e.g. "bl-3", "auto-sc-...", "brochure-sc-...") aren't UUIDs yet: insert them into Neon cleanly
     if (table !== 'organization_settings' && !isUuid(targetId)) {
@@ -416,7 +446,8 @@ export async function DELETE(request: Request) {
   const auth = await requirePermission(perm);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-  if (!canRectifyExisting(auth.profile)) {
+  const sectionDeletableTables = new Set(['ministry_impact', 'media_albums', 'media_gallery', 'projects', 'scriptures']);
+  if (!canRectifyExisting(auth.profile) && !sectionDeletableTables.has(table)) {
     return NextResponse.json(
       { error: 'Only the Manager or a permitted leader can delete existing records.' },
       { status: 403 }

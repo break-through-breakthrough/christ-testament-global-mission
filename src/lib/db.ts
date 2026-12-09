@@ -70,6 +70,9 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.user_profiles add column if not exists role_temp_start_at timestamptz`,
   `alter table public.user_profiles add column if not exists role_temp_expires_at timestamptz`,
   `alter table public.user_profiles add column if not exists notification_preferences jsonb not null default '{"messages":true,"announcements":true,"devotions":true,"sermons":true,"events":true,"prayer_reminders":true,"leadership_notices":true}'::jsonb`,
+  `alter table public.user_profiles add column if not exists neon_auth_user_id text`,
+  `alter table public.user_profiles drop constraint if exists user_profiles_role_check`,
+  `alter table public.user_profiles add constraint user_profiles_role_check check (role in ('super_administrator','administrator','manager','general_secretary','treasurer','pastor_minister','department_leader','authorized_editor','viewer'))`,
   `create unique index if not exists idx_user_profiles_lower_email on public.user_profiles (lower(email))`,
   `create table if not exists public.role_permissions (
     role text primary key,
@@ -79,6 +82,7 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `insert into public.role_permissions (role, permissions, description) values
     ('super_administrator', '["*"]', 'Full platform governance, security settings, user roles, and audit logs'),
     ('administrator', '["org.manage","events.manage","attendance.manage","attendance.view_phones","scriptures.manage","leaders.manage","projects.manage","projects.finance","finance.manage","mpesa.manage","impact.manage","minutes.manage","sermons.manage","media.manage","updates.manage","comments.moderate","prayers.view","reports.export","theme.manage","users.manage","security.manage","records.rectify"]', 'Full operational, financial, impact, M-Pesa, and editorial management'),
+    ('manager', '["users.manage","attendance.manage","events.manage","updates.manage","reports.export","prayers.view"]', 'Manager Portal coordinator for membership & section responsibilities'),
     ('general_secretary', '["events.manage","attendance.manage","attendance.view_phones","updates.manage","leaders.manage","minutes.manage","reports.export","comments.moderate"]', 'Minutes, attendance registers, official notices, and reports'),
     ('treasurer', '["finance.manage","mpesa.manage","projects.finance","minutes.manage","reports.export"]', 'Collections, expenditures, M-Pesa verification, and financial reports'),
     ('pastor_minister', '["scriptures.manage","sermons.manage","prayers.view","impact.manage","minutes.manage","updates.manage"]', 'Word ministry, prayer care, souls saved, and baptisms'),
@@ -476,6 +480,22 @@ const BOOTSTRAP_STATEMENTS: string[] = [
      ('Sabastian Musumba', 'Welfare', 24, 'Welfare & Compassion', null, 'Coordinating benevolence, Love & Care, and member welfare support.', null)
    ) as v(full_name, official_position, hierarchy_rank, department, biography, responsibilities, approved_public_contact)
    where not exists (select 1 from public.leaders)`,
+  `alter table public.organization_settings add column if not exists section_visibility jsonb not null default '{"scriptures":"published","events":"published","projects":"published","sermons":"published","media":"published","updates":"published","impact":"published","leaders":"published","giving":"published"}'::jsonb`,
+  `alter table public.scriptures add column if not exists prayer_title text`,
+  `alter table public.scriptures add column if not exists prayer_points jsonb not null default '[]'::jsonb`,
+  `alter table public.scriptures add column if not exists prayer_text text`,
+  `alter table public.scriptures add column if not exists contributor_name text`,
+  `alter table public.scriptures add column if not exists visibility text not null default 'published'`,
+  `alter table public.events add column if not exists visibility text not null default 'published'`,
+  `alter table public.sermons add column if not exists visibility text not null default 'published'`,
+  `alter table public.projects add column if not exists visibility text not null default 'published'`,
+  `alter table public.ministry_impact add column if not exists title text`,
+  `alter table public.ministry_impact add column if not exists description text`,
+  `alter table public.ministry_impact add column if not exists category text not null default 'Outreach & Salvation'`,
+  `alter table public.ministry_impact add column if not exists photos jsonb not null default '[]'::jsonb`,
+  `alter table public.ministry_impact add column if not exists visibility text not null default 'published'`,
+  `alter table public.ministry_impact drop constraint if exists ministry_impact_record_type_check`,
+  `alter table public.ministry_impact add constraint ministry_impact_record_type_check check (record_type in ('salvation', 'baptism', 'outreach', 'welfare', 'testimony'))`,
 ];
 
 export async function ensureDbSchema(): Promise<void> {
@@ -489,9 +509,13 @@ export async function ensureDbSchema(): Promise<void> {
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'is_published')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'last_login_at')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'security_settings' and column_name = 'vapid_public_key')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'organization_settings' and column_name = 'section_visibility')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'scriptures' and column_name = 'prayer_text')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'ministry_impact' and column_name = 'visibility')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'leadership_minutes')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'push_subscriptions')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'notifications')
+          and exists(select 1 from public.role_permissions where role = 'manager')
           and exists(select 1 from public.role_permissions where role = 'administrator' and permissions ? 'impact.manage' and permissions ? 'mpesa.manage')
           and exists(select 1 from public.leaders)
         ) as exists`

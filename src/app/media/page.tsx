@@ -6,6 +6,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { CommentsSection } from '@/components/CommentsSection';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 
 const MEDIA_CATEGORIES = [
   'All',
@@ -272,7 +273,7 @@ export default function MediaPage() {
                             className="text-left ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
                           >
                             {cover ? (
-                              <img src={cover} alt={alb.title} className="w-full h-52 object-cover" />
+                              <img src={optimizeCloudinaryUrl(cover, { width: 800 })} alt={alb.title} className="w-full h-52 object-cover" />
                             ) : (
                               <div className="w-full h-52 ctgm-surface-alt flex items-center justify-center ctgm-muted text-xs">
                                 <FolderOpen className="w-6 h-6 mr-2" /> Photo Album
@@ -306,7 +307,7 @@ export default function MediaPage() {
                             onClick={() => setLightboxIdx(idx)}
                             className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
                           >
-                            <img src={p.media_url} alt={p.title} className="w-full h-56 object-cover" />
+                            <img src={optimizeCloudinaryUrl(p.media_url, { width: 800 })} alt={p.title} className="w-full h-56 object-cover" />
                             <div className="p-4 space-y-1">
                               <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ctgm-secondary)' }}>
                                 {p.category} · {p.media_date}
@@ -352,7 +353,7 @@ export default function MediaPage() {
                         onClick={() => setLightboxIdx(idx)}
                         className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
                       >
-                        <img src={p.media_url} alt={p.title} className="w-full h-56 object-cover" />
+                        <img src={optimizeCloudinaryUrl(p.media_url, { width: 800 })} alt={p.title} className="w-full h-56 object-cover" />
                         <div className="p-4 space-y-1">
                           <div className="font-semibold text-sm">{p.title}</div>
                           {p.caption && <p className="text-xs ctgm-muted">{p.caption}</p>}
@@ -460,7 +461,7 @@ export default function MediaPage() {
             </button>
           )}
           <div className="max-w-4xl max-h-[90vh] flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
-            <img src={photos[lightboxIdx].media_url} alt={photos[lightboxIdx].title} className="max-h-[80vh] max-w-full rounded" />
+            <img src={optimizeCloudinaryUrl(photos[lightboxIdx].media_url, { width: 1600 })} alt={photos[lightboxIdx].title} className="max-h-[80vh] max-w-full rounded" />
             <div className="text-white text-xs text-center">
               <strong>{photos[lightboxIdx].title}</strong>
               {photos[lightboxIdx].caption ? ` — ${photos[lightboxIdx].caption}` : ''}

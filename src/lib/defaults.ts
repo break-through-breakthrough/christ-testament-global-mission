@@ -65,6 +65,17 @@ export const DEFAULT_ORGANIZATION_PLACEHOLDER: OrganizationSettings = {
     footer: '#111827',
     font_scale: 'standard',
   },
+  section_visibility: {
+    scriptures: 'published',
+    events: 'published',
+    projects: 'published',
+    sermons: 'published',
+    media: 'published',
+    updates: 'published',
+    impact: 'published',
+    leaders: 'published',
+    giving: 'published',
+  },
 };
 
 export const BROCHURE_FALLBACK_SCRIPTURES: ScriptureItem[] = [

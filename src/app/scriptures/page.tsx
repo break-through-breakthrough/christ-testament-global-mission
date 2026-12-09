@@ -177,9 +177,32 @@ export default function ScripturesPage() {
             {active.reflection && (
               <div className="ctgm-surface-alt border rounded p-5 space-y-1">
                 <div className="text-xs uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-                  Reflection
+                  Daily Reflection
                 </div>
                 <p className="text-sm leading-relaxed">{active.reflection}</p>
+              </div>
+            )}
+
+            {(active.prayer_title ||
+              active.prayer_text ||
+              (Array.isArray(active.prayer_points) && active.prayer_points.length > 0)) && (
+              <div className="ctgm-surface-alt border rounded p-5 space-y-2.5">
+                <div className="text-xs uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
+                  {active.prayer_title || 'Daily Ministry Prayer'}
+                </div>
+                {Array.isArray(active.prayer_points) && active.prayer_points.length > 0 && (
+                  <ul className="list-disc pl-5 space-y-1 text-xs">
+                    {active.prayer_points.map((pt, idx) => (
+                      <li key={idx}>{pt}</li>
+                    ))}
+                  </ul>
+                )}
+                {active.prayer_text && (
+                  <p className="text-sm leading-relaxed whitespace-pre-line">{active.prayer_text}</p>
+                )}
+                {active.contributor_name && (
+                  <div className="text-[11px] ctgm-muted">— Contributed by {active.contributor_name}</div>
+                )}
               </div>
             )}
 

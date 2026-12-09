@@ -1,12 +1,29 @@
 export type RoleName =
   | 'super_administrator'
   | 'administrator'
+  | 'manager'
   | 'general_secretary'
   | 'treasurer'
   | 'pastor_minister'
   | 'department_leader'
   | 'authorized_editor'
   | 'viewer';
+
+export type SectionVisibilityStatus = 'published' | 'unpublished' | 'leaders_only' | 'members_only';
+
+export type ItemVisibilityStatus = 'published' | 'leaders_only' | 'unpublished';
+
+export interface SectionVisibilityConfig {
+  scriptures: SectionVisibilityStatus;
+  events: SectionVisibilityStatus;
+  projects: SectionVisibilityStatus;
+  sermons: SectionVisibilityStatus;
+  media: SectionVisibilityStatus;
+  updates: SectionVisibilityStatus;
+  impact: SectionVisibilityStatus;
+  leaders: SectionVisibilityStatus;
+  giving: SectionVisibilityStatus;
+}
 
 export type NotificationCategory =
   | 'messages'
@@ -56,6 +73,7 @@ export interface UserProfile {
   previous_custom_permissions?: string[] | null;
   role_temp_start_at?: string | null;
   role_temp_expires_at?: string | null;
+  neon_auth_user_id?: string | null;
   created_at: string;
 }
 
@@ -127,6 +145,7 @@ export interface OrganizationSettings {
   };
   mpesa_config: MpesaConfig;
   theme_config: ThemeConfig;
+  section_visibility?: Partial<SectionVisibilityConfig> | null;
 }
 
 export interface ScriptureItem {
@@ -138,6 +157,11 @@ export interface ScriptureItem {
   copyright_notice?: string | null;
   scripture_date: string;
   reflection?: string | null;
+  prayer_title?: string | null;
+  prayer_points?: string[];
+  prayer_text?: string | null;
+  contributor_name?: string | null;
+  visibility?: ItemVisibilityStatus;
   is_scheduled: boolean;
 }
 
@@ -171,6 +195,7 @@ export interface EventItem {
   additional_photos: string[];
   video_links: Array<{ title: string; platform: string; url: string }>;
   status: 'upcoming' | 'past' | 'cancelled';
+  visibility?: ItemVisibilityStatus;
 }
 
 export interface AttendanceRecord {
@@ -203,6 +228,7 @@ export interface ProjectItem {
   videos: string[];
   progress_reports: Array<{ date: string; summary: string }>;
   status: 'planned' | 'active' | 'completed';
+  visibility?: ItemVisibilityStatus;
 }
 
 export interface FinancialCollection {
@@ -235,7 +261,11 @@ export interface FinancialExpenditure {
 export interface MinistryImpactRecord {
   id: string;
   event_id?: string | null;
-  record_type: 'salvation' | 'baptism';
+  record_type: 'salvation' | 'baptism' | 'outreach' | 'welfare' | 'testimony';
+  title?: string | null;
+  description?: string | null;
+  category?: string | null;
+  photos?: string[];
   record_date: string;
   location: string;
   count: number;
@@ -243,6 +273,7 @@ export interface MinistryImpactRecord {
   follow_up_progress?: string | null;
   private_notes?: string | null;
   approved_for_aggregate: boolean;
+  visibility?: ItemVisibilityStatus;
 }
 
 export interface SermonItem {
@@ -257,6 +288,7 @@ export interface SermonItem {
   audio_url?: string | null;
   sermon_notes?: string | null;
   category: string;
+  visibility?: ItemVisibilityStatus;
 }
 
 export interface MediaAlbumItem {

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
-import { RESTRICTED_TEMPORARY_PERMISSIONS, ROLE_LABELS } from '@/lib/permissions';
+import { ROLE_LABELS } from '@/lib/permissions';
 import { sendMinistryNotification } from '@/lib/push';
 import type { RoleName } from '@/lib/types';
 
@@ -140,9 +140,14 @@ export async function PATCH(request: Request) {
   const actorUuid = getActorUuid(auth.profile);
   const actionType = String(body.action || 'update');
 
-  if (actionType === 'restore_role' || actionType === 'revoke_temp') {
-    const restoreRole: RoleName = target.previous_role || 'viewer';
-    const restorePerms = Array.isArray(target.previous_custom_permissions) ? target.previous_custom_permissions : [];
+  if (actionType === 'restore_role' || actionType === 'revoke_temp' || actionType === 'revoke_all') {
+    const restoreRole: RoleName = actionType === 'revoke_all' ? 'viewer' : target.previous_role || 'viewer';
+    const restorePerms =
+      actionType === 'revoke_all'
+        ? []
+        : Array.isArray(target.previous_custom_permissions)
+        ? target.previous_custom_permissions
+        : [];
     const updated = await dbQueryOne(
       `update public.user_profiles
        set role = $1,
@@ -162,15 +167,18 @@ export async function PATCH(request: Request) {
 
     await writeAuditLog({
       actor: auth.profile,
-      action: 'USER_ROLE_RESTORED',
+      action: actionType === 'revoke_all' ? 'USER_ACCESS_REVOKED_TO_MEMBER' : 'USER_ROLE_RESTORED',
       targetTable: 'user_profiles',
       targetId: userId,
-      details: { previousTemporaryRole: target.role, restoredRole: restoreRole },
+      details: { previousRole: target.role, restoredRole: restoreRole },
     });
 
     await sendMinistryNotification({
       title: 'Role & Access Update',
-      body: `Your temporary leadership assignment ended. Your account has been restored to ${ROLE_LABELS[restoreRole] || restoreRole}.`,
+      body:
+        actionType === 'revoke_all'
+          ? 'Your leadership section access was ended and your account returned to Ordinary Member access.'
+          : `Your temporary leadership assignment ended. Your account has been restored to ${ROLE_LABELS[restoreRole] || restoreRole}.`,
       category: 'role_change',
       targetUrl: '/profile',
       audience: 'individual',
@@ -211,8 +219,8 @@ export async function PATCH(request: Request) {
     const originalRole = target.previous_role || target.role;
     const originalCustom = target.previous_custom_permissions || target.custom_permissions || [];
     const safeCustom = Array.isArray(body.custom_permissions)
-      ? body.custom_permissions.filter((p: string) => !RESTRICTED_TEMPORARY_PERMISSIONS.has(String(p)))
-      : (target.custom_permissions || []).filter((p) => !RESTRICTED_TEMPORARY_PERMISSIONS.has(p));
+      ? body.custom_permissions.map((p: unknown) => String(p)).filter(Boolean)
+      : target.custom_permissions || [];
 
     pushSet('previous_role', originalRole);
     pushSet('previous_custom_permissions', originalCustom, true);

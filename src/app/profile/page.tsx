@@ -6,6 +6,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { ROLE_LABELS } from '@/lib/permissions';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import { AuthDialog } from '@/components/AuthDialog';
 import { PushNotificationsPanel } from '@/components/PushNotificationsPanel';
@@ -132,7 +133,7 @@ export default function ProfileNotesPage() {
               <div className="ctgm-surface border rounded p-6 space-y-4">
                 <div className="flex items-center gap-4">
                   {user.avatar_url ? (
-                    <img src={user.avatar_url} alt={user.full_name} className="w-16 h-16 rounded object-cover border" />
+                    <img src={optimizeCloudinaryUrl(user.avatar_url, { width: 240 })} alt={user.full_name} className="w-16 h-16 rounded object-cover border" />
                   ) : (
                     <div className="w-16 h-16 rounded ctgm-surface-alt border flex items-center justify-center font-serif-editorial text-2xl font-semibold">
                       {user.full_name.slice(0, 2).toUpperCase()}

@@ -1,19 +1,23 @@
 import type { RoleName, UserProfile } from './types';
 
+export const OFFICIAL_MANAGER_EMAIL = 'christtestamentglobalmission@gmail.com';
+
 export const ROLE_LABELS: Record<RoleName, string> = {
   super_administrator: 'Super Administrator',
   administrator: 'Administrator',
+  manager: 'Manager (Portal Coordinator)',
   general_secretary: 'General Secretary',
   treasurer: 'Treasurer',
   pastor_minister: 'Pastor / Minister',
   department_leader: 'Department Leader',
-  authorized_editor: 'Authorized Editor',
-  viewer: 'Viewer (Member)',
+  authorized_editor: 'Assigned Section Leader',
+  viewer: 'Ordinary Member (Viewer)',
 };
 
 export const LEADERSHIP_ROLES: RoleName[] = [
   'super_administrator',
   'administrator',
+  'manager',
   'general_secretary',
   'treasurer',
   'pastor_minister',
@@ -21,10 +25,85 @@ export const LEADERSHIP_ROLES: RoleName[] = [
   'authorized_editor',
 ];
 
+export const SECTION_RESPONSIBILITIES: Array<{
+  key: string;
+  label: string;
+  description: string;
+  permissions: string[];
+}> = [
+  {
+    key: 'membership',
+    label: 'Registration & Membership Management',
+    description: 'View registered members, search member lists, and manage access assignments.',
+    permissions: ['users.manage'],
+  },
+  {
+    key: 'attendance',
+    label: 'Attendance Management',
+    description: 'Record daily attendance, filter by mission, view phone contacts, and import Excel sheets.',
+    permissions: ['attendance.manage', 'attendance.view_phones'],
+  },
+  {
+    key: 'minutes',
+    label: "Leaders' Minutes & Records",
+    description: 'Write, edit, and view confidential leadership meeting minutes and action points.',
+    permissions: ['minutes.manage'],
+  },
+  {
+    key: 'finance',
+    label: 'Financial Management',
+    description: 'Record ministry collections, expenditures, and export financial reports.',
+    permissions: ['finance.manage', 'reports.export'],
+  },
+  {
+    key: 'mpesa',
+    label: 'M-Pesa Management',
+    description: 'Configure Till/Paybill instructions and verify M-Pesa giving transactions.',
+    permissions: ['mpesa.manage', 'projects.finance'],
+  },
+  {
+    key: 'projects',
+    label: 'Projects Management',
+    description: 'Add and update ministry projects, locations, objectives, photos, and project visibility.',
+    permissions: ['projects.manage'],
+  },
+  {
+    key: 'media',
+    label: 'Sermons & Media Management',
+    description: 'Create photo albums, bulk upload Cloudinary photos, publish sermons, and set cover thumbnails.',
+    permissions: ['sermons.manage', 'media.manage'],
+  },
+  {
+    key: 'scriptures',
+    label: 'Daily Scripture & Prayer Management',
+    description: 'Manage daily verses, editable prayers, prayer points, schedules, and prayer requests.',
+    permissions: ['scriptures.manage', 'prayers.view'],
+  },
+  {
+    key: 'events',
+    label: 'Events & Announcements',
+    description: 'Create ministry events, posters, announcements, notifications, and moderate comments.',
+    permissions: ['events.manage', 'updates.manage', 'comments.moderate'],
+  },
+  {
+    key: 'content',
+    label: 'Website Content & Section Publishing',
+    description: 'Manage organization identity, leadership directory, theme studio, and publish/hide website sections.',
+    permissions: ['org.manage', 'theme.manage', 'leaders.manage', 'sections.publish'],
+  },
+  {
+    key: 'impact',
+    label: 'Impact Records Management',
+    description: 'Record souls saved, water baptisms, ministry impact stories, photos, and impact visibility.',
+    permissions: ['impact.manage'],
+  },
+];
+
 export const DEFAULT_ROLE_PERMISSIONS: Record<RoleName, string[]> = {
   super_administrator: ['*'],
   administrator: [
     'org.manage',
+    'sections.publish',
     'events.manage',
     'attendance.manage',
     'attendance.view_phones',
@@ -47,6 +126,30 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleName, string[]> = {
     'security.manage',
     'records.rectify',
   ],
+  manager: [
+    'org.manage',
+    'sections.publish',
+    'events.manage',
+    'attendance.manage',
+    'attendance.view_phones',
+    'scriptures.manage',
+    'leaders.manage',
+    'projects.manage',
+    'projects.finance',
+    'finance.manage',
+    'mpesa.manage',
+    'impact.manage',
+    'minutes.manage',
+    'sermons.manage',
+    'media.manage',
+    'updates.manage',
+    'comments.moderate',
+    'prayers.view',
+    'reports.export',
+    'theme.manage',
+    'users.manage',
+    'records.rectify',
+  ],
   general_secretary: [
     'events.manage',
     'attendance.manage',
@@ -60,7 +163,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleName, string[]> = {
   treasurer: ['finance.manage', 'mpesa.manage', 'projects.finance', 'minutes.manage', 'reports.export'],
   pastor_minister: ['scriptures.manage', 'sermons.manage', 'prayers.view', 'impact.manage', 'minutes.manage', 'updates.manage'],
   department_leader: ['media.manage', 'minutes.manage', 'events.manage'],
-  authorized_editor: ['scriptures.manage', 'events.manage', 'media.manage', 'sermons.manage', 'updates.manage', 'comments.moderate', 'minutes.manage'],
+  // Scoped Assigned Section Leader: grants ONLY the specific custom_permissions assigned by the Manager!
+  authorized_editor: ['public.view', 'notes.own'],
   viewer: ['public.view', 'notes.own'],
 };
 
@@ -69,22 +173,48 @@ export function isLeadershipRole(role?: RoleName | string | null): boolean {
   return LEADERSHIP_ROLES.includes(role as RoleName);
 }
 
+export function canAccessStudio(profile: UserProfile | null | undefined): boolean {
+  if (!profile || !profile.is_active) return false;
+  if (isTemporaryRoleExpired(profile)) {
+    const prev = profile.previous_role || 'viewer';
+    const prevCustom = profile.previous_custom_permissions || [];
+    return (
+      isLeadershipRole(prev) ||
+      prevCustom.some((p) => p !== 'public.view' && p !== 'notes.own')
+    );
+  }
+  return (
+    isLeadershipRole(profile.role) ||
+    (profile.custom_permissions || []).some((p) => p !== 'public.view' && p !== 'notes.own')
+  );
+}
+
 export function isAdminRole(role?: RoleName | string | null): boolean {
   return role === 'super_administrator' || role === 'administrator';
 }
 
-export function isFinanceOfficer(role?: RoleName | string | null): boolean {
-  return role === 'super_administrator' || role === 'administrator' || role === 'treasurer';
+export function isManagerOrAdminRole(role?: RoleName | string | null): boolean {
+  return role === 'super_administrator' || role === 'administrator' || role === 'manager';
 }
 
-export const RESTRICTED_TEMPORARY_PERMISSIONS = new Set<string>([
-  'finance.manage',
-  'mpesa.manage',
-  'projects.finance',
-  'minutes.manage',
-  'users.manage',
-  'security.manage',
-]);
+export function isFinanceOfficer(
+  roleOrProfile?: RoleName | UserProfile | string | null
+): boolean {
+  if (!roleOrProfile) return false;
+  if (typeof roleOrProfile === 'string') {
+    return (
+      roleOrProfile === 'super_administrator' ||
+      roleOrProfile === 'administrator' ||
+      roleOrProfile === 'manager' ||
+      roleOrProfile === 'treasurer'
+    );
+  }
+  return (
+    hasPermission(roleOrProfile, 'finance.manage') ||
+    hasPermission(roleOrProfile, 'mpesa.manage') ||
+    hasPermission(roleOrProfile, 'projects.finance')
+  );
+}
 
 export function hasTemporaryRole(profile: UserProfile | null | undefined): boolean {
   return Boolean(profile?.role_temp_expires_at);
@@ -99,15 +229,18 @@ export function isTemporaryRoleExpired(profile: UserProfile | null | undefined):
 export function canRectifyExisting(profile: UserProfile | null | undefined): boolean {
   if (!profile || !profile.is_active) return false;
   if (isTemporaryRoleExpired(profile)) return false;
-  if (profile.role === 'super_administrator' || profile.role === 'administrator') return true;
+  if (
+    profile.role === 'super_administrator' ||
+    profile.role === 'administrator' ||
+    profile.role === 'manager'
+  ) {
+    return true;
+  }
   return (profile.custom_permissions || []).includes('records.rectify');
 }
 
 export function hasPermission(profile: UserProfile | null | undefined, permission: string): boolean {
   if (!profile || !profile.is_active) return false;
-  if (hasTemporaryRole(profile) && RESTRICTED_TEMPORARY_PERMISSIONS.has(permission)) {
-    return false;
-  }
   const effectiveRole: RoleName = isTemporaryRoleExpired(profile)
     ? profile.previous_role || 'viewer'
     : profile.role;
@@ -116,8 +249,5 @@ export function hasPermission(profile: UserProfile | null | undefined, permissio
     : profile.custom_permissions || [];
   const rolePerms = DEFAULT_ROLE_PERMISSIONS[effectiveRole] || [];
   const all = new Set([...rolePerms, ...effectiveCustom]);
-  if (hasTemporaryRole(profile) && RESTRICTED_TEMPORARY_PERMISSIONS.has(permission)) {
-    return false;
-  }
   return all.has('*') || all.has(permission);
 }

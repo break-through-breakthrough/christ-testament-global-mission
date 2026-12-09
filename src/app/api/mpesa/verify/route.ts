@@ -1,12 +1,21 @@
 import { NextResponse } from 'next/server';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
+import { getDarajaDiagnostics } from '@/lib/mpesa';
 
 export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  if (searchParams.get('diagnostics') === '1') {
+    const auth = await requirePermission('mpesa.manage');
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    const testOauth = searchParams.get('testOauth') === '1';
+    const diagnostics = await getDarajaDiagnostics(testOauth);
+    return NextResponse.json({ diagnostics });
+  }
+
   if (!isDatabaseConfigured()) {
     return NextResponse.json({ error: 'Neon database not configured' }, { status: 503 });
   }
-  const { searchParams } = new URL(request.url);
   const checkoutRequestId = searchParams.get('checkoutRequestId');
   if (!checkoutRequestId) {
     return NextResponse.json({ error: 'checkoutRequestId is required.' }, { status: 400 });
@@ -82,6 +91,7 @@ export async function PATCH(request: Request) {
 
   const tx = await dbQueryOne<{
     id: string;
+    status: string;
     category: string;
     amount_kes: number;
     event_id: string | null;
@@ -103,34 +113,42 @@ export async function PATCH(request: Request) {
       [actorUuid, txId]
     );
 
-    const mappedCategory = [
-      'Missions',
-      'Evangelism',
-      'Conferences',
-      'Projects',
-      'Offerings',
-      'Donations',
-      'Fundraising',
-    ].includes(tx.category)
-      ? tx.category
-      : 'Other';
-
-    await dbQuery(
-      `insert into public.financial_collections
-         (collection_date, category, amount_kes, event_id, project_id, payment_method, reference, treasurer_responsible, verified, remarks, created_by)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,true,'Verified by Mission Treasurer',$9)`,
-      [
-        new Date().toISOString().slice(0, 10),
-        mappedCategory,
-        tx.amount_kes,
-        tx.event_id || null,
-        tx.project_id || null,
-        tx.payment_channel,
-        tx.mpesa_receipt_number || tx.checkout_request_id || tx.id,
-        auth.profile.full_name,
-        actorUuid,
-      ]
+    const ref = tx.mpesa_receipt_number || tx.checkout_request_id || tx.id;
+    const existingCollection = await dbQueryOne<{ id: string }>(
+      `select id from public.financial_collections where reference = $1 limit 1`,
+      [ref]
     );
+
+    if (!existingCollection) {
+      const mappedCategory = [
+        'Missions',
+        'Evangelism',
+        'Conferences',
+        'Projects',
+        'Offerings',
+        'Donations',
+        'Fundraising',
+      ].includes(tx.category)
+        ? tx.category
+        : 'Other';
+
+      await dbQuery(
+        `insert into public.financial_collections
+           (collection_date, category, amount_kes, event_id, project_id, payment_method, reference, treasurer_responsible, verified, remarks, created_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,true,'Verified by Mission Treasurer',$9)`,
+        [
+          new Date().toISOString().slice(0, 10),
+          mappedCategory,
+          tx.amount_kes,
+          tx.event_id || null,
+          tx.project_id || null,
+          tx.payment_channel,
+          ref,
+          auth.profile.full_name,
+          actorUuid,
+        ]
+      );
+    }
   } else {
     await dbQuery(
       `update public.mpesa_transactions

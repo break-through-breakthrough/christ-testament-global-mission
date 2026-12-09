@@ -19,6 +19,8 @@ export async function POST(request: Request) {
 
     const tx = await dbQueryOne<{
       id: string;
+      status: string;
+      mpesa_receipt_number: string | null;
       category: string;
       amount_kes: number;
       event_id: string | null;
@@ -30,45 +32,56 @@ export async function POST(request: Request) {
       return NextResponse.json({ ResultCode: 0, ResultDesc: 'Accepted' });
     }
 
+    if (tx.status === 'confirmed') {
+      return NextResponse.json({ ResultCode: 0, ResultDesc: 'Already processed' });
+    }
+
     if (resultCode === 0) {
       const items: Array<{ Name: string; Value?: string | number }> = stk.CallbackMetadata?.Item || [];
-      const receipt = items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value?.toString() || '';
+      const receipt = items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value?.toString().trim() || '';
 
       await dbQuery(
         `update public.mpesa_transactions
          set status = 'confirmed', mpesa_receipt_number = $1, result_desc = $2, treasurer_verified = true, updated_at = now()
          where id = $3`,
-        [receipt, resultDesc, tx.id]
+        [receipt || null, resultDesc, tx.id]
       );
 
       if (receipt) {
-        const mappedCategory = [
-          'Missions',
-          'Evangelism',
-          'Conferences',
-          'Projects',
-          'Offerings',
-          'Donations',
-          'Fundraising',
-        ].includes(tx.category)
-          ? tx.category
-          : 'Other';
-
-        await dbQuery(
-          `insert into public.financial_collections
-             (collection_date, category, amount_kes, event_id, project_id, payment_method, reference, treasurer_responsible, verified, remarks)
-           values ($1,$2,$3,$4,$5,$6,$7,'Safaricom Daraja Verified',true,$8)`,
-          [
-            new Date().toISOString().slice(0, 10),
-            mappedCategory,
-            tx.amount_kes,
-            tx.event_id || null,
-            tx.project_id || null,
-            tx.payment_channel,
-            receipt,
-            `Auto-verified via Daraja Callback (${resultDesc})`,
-          ]
+        const existingCollection = await dbQueryOne<{ id: string }>(
+          `select id from public.financial_collections where reference = $1 limit 1`,
+          [receipt]
         );
+
+        if (!existingCollection) {
+          const mappedCategory = [
+            'Missions',
+            'Evangelism',
+            'Conferences',
+            'Projects',
+            'Offerings',
+            'Donations',
+            'Fundraising',
+          ].includes(tx.category)
+            ? tx.category
+            : 'Other';
+
+          await dbQuery(
+            `insert into public.financial_collections
+               (collection_date, category, amount_kes, event_id, project_id, payment_method, reference, treasurer_responsible, verified, remarks)
+             values ($1,$2,$3,$4,$5,$6,$7,'Safaricom Daraja Verified',true,$8)`,
+            [
+              new Date().toISOString().slice(0, 10),
+              mappedCategory,
+              tx.amount_kes,
+              tx.event_id || null,
+              tx.project_id || null,
+              tx.payment_channel,
+              receipt,
+              `Auto-verified via Daraja Callback (${resultDesc})`,
+            ]
+          );
+        }
       }
     } else {
       await dbQuery(

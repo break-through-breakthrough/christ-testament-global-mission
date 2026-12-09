@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { isLeadershipRole } from '@/lib/permissions';
-import { SESSION_COOKIE, signSessionToken, writeAuditLog } from '@/lib/auth-server';
+import { QUICK_PIN_COOKIE, SESSION_COOKIE, signSessionToken, writeAuditLog } from '@/lib/auth-server';
 import type { RoleName } from '@/lib/types';
 
 async function syncNeonAuthSignUp(params: {
@@ -131,9 +131,13 @@ export async function POST(request: Request) {
       );
     } else if (neonAuth.externalId && /^[0-9a-f-]{36}$/i.test(neonAuth.externalId)) {
       userRow = await dbQueryOne<{ id: string }>(
-        `insert into public.user_profiles (id, full_name, email, password_hash, role, department, position_title)
-         values ($1, $2, $3, $4, $5, $6, $7)
-         on conflict (id) do update set full_name = excluded.full_name, password_hash = excluded.password_hash
+        `insert into public.user_profiles (id, full_name, email, password_hash, role, department, position_title, neon_auth_user_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
+         on conflict (lower(email)) do update set
+           full_name = excluded.full_name,
+           password_hash = excluded.password_hash,
+           neon_auth_user_id = coalesce(excluded.neon_auth_user_id, public.user_profiles.neon_auth_user_id),
+           updated_at = now()
          returning id`,
         [
           neonAuth.externalId,
@@ -143,12 +147,18 @@ export async function POST(request: Request) {
           finalRole,
           department,
           finalRole === 'viewer' ? 'Registered Member' : 'Leadership Personnel',
+          neonAuth.externalId,
         ]
       );
     } else {
       userRow = await dbQueryOne<{ id: string }>(
-        `insert into public.user_profiles (full_name, email, password_hash, role, department, position_title)
-         values ($1, $2, $3, $4, $5, $6)
+        `insert into public.user_profiles (full_name, email, password_hash, role, department, position_title, neon_auth_user_id)
+         values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (lower(email)) do update set
+           full_name = excluded.full_name,
+           password_hash = excluded.password_hash,
+           neon_auth_user_id = coalesce(excluded.neon_auth_user_id, public.user_profiles.neon_auth_user_id),
+           updated_at = now()
          returning id`,
         [
           fullName,
@@ -157,6 +167,7 @@ export async function POST(request: Request) {
           finalRole,
           department,
           finalRole === 'viewer' ? 'Registered Member' : 'Leadership Personnel',
+          neonAuth.externalId || null,
         ]
       );
     }
@@ -200,6 +211,7 @@ export async function POST(request: Request) {
       role: finalRole,
       message: 'Account created and signed in.',
     });
+    response.cookies.delete(QUICK_PIN_COOKIE);
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',

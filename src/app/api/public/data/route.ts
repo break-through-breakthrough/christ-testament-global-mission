@@ -88,8 +88,8 @@ export async function GET() {
       dbQuery<{ is_active: boolean } & Record<string, unknown>>(
         `select * from public.leaders order by hierarchy_rank asc`
       ),
-      dbQuery<{ id: string } & Record<string, unknown>>(
-        `select id, name, description, location, objectives, project_leader, start_date, expected_completion_date, photos, videos, progress_reports, status${canSeeFinance ? ', budget_kes' : ''}
+      dbQuery<{ id: string; visibility?: string } & Record<string, unknown>>(
+        `select id, name, description, location, objectives, project_leader, start_date, expected_completion_date, photos, videos, progress_reports, status, coalesce(visibility, 'published') as visibility${canSeeFinance ? ', budget_kes' : ''}
          from public.projects order by created_at desc`
       ),
       isLeader
@@ -118,8 +118,9 @@ export async function GET() {
         record_type: string;
         count: number;
         approved_for_aggregate: boolean;
+        visibility?: string;
       } & Record<string, unknown>>(
-        `select id, event_id, record_type, record_date, location, count, minister_responsible, follow_up_progress, approved_for_aggregate
+        `select id, event_id, record_type, title, description, category, photos, record_date, location, count, minister_responsible, follow_up_progress, approved_for_aggregate, coalesce(visibility, case when approved_for_aggregate then 'published' else 'leaders_only' end) as visibility
          from public.ministry_impact`
       ),
       canSeeFinance
@@ -141,8 +142,24 @@ export async function GET() {
     ]);
 
     const rawOrg = rawOrgRow || DEFAULT_ORGANIZATION_PLACEHOLDER;
+    const sectionVis = {
+      ...DEFAULT_ORGANIZATION_PLACEHOLDER.section_visibility,
+      ...(rawOrg.section_visibility || {}),
+    };
+    const canViewSection = (key: keyof typeof sectionVis): boolean => {
+      if (isLeader) return true;
+      const mode = sectionVis[key] || 'published';
+      if (mode === 'unpublished') return false;
+      if (mode === 'leaders_only') return isLeader;
+      if (mode === 'members_only') return Boolean(profile);
+      return true;
+    };
+    const isItemPublic = (item: { visibility?: string }): boolean =>
+      isLeader || (item.visibility || 'published') === 'published';
+
     const sanitizedOrg: OrganizationSettings = {
       ...rawOrg,
+      section_visibility: sectionVis,
       mpesa_config: {
         ...rawOrg.mpesa_config,
         treasurer_public_payment_number:
@@ -152,18 +169,24 @@ export async function GET() {
       },
     };
 
-    const projects = projectRows.map((proj) => {
-      if (!canSeeFinance) return proj;
-      const raised = collectionRows
-        .filter((c) => c.project_id === proj.id)
-        .reduce((s, c) => s + Number(c.amount_kes || 0), 0);
-      const spent = expenditureRows
-        .filter((e) => e.project_id === proj.id)
-        .reduce((s, e) => s + Number(e.amount_kes || 0), 0);
-      return { ...proj, raised_kes: raised, expenditure_kes: spent };
-    });
+    const projects = canViewSection('projects')
+      ? projectRows
+          .filter((proj) => isItemPublic(proj))
+          .map((proj) => {
+            if (!canSeeFinance) return proj;
+            const raised = collectionRows
+              .filter((c) => c.project_id === proj.id)
+              .reduce((s, c) => s + Number(c.amount_kes || 0), 0);
+            const spent = expenditureRows
+              .filter((e) => e.project_id === proj.id)
+              .reduce((s, e) => s + Number(e.amount_kes || 0), 0);
+            return { ...proj, raised_kes: raised, expenditure_kes: spent };
+          })
+      : [];
 
-    const impactRows = impactRowsRaw.filter((r) => isLeader || r.approved_for_aggregate);
+    const impactRows = canViewSection('impact')
+      ? impactRowsRaw.filter((r) => isLeader || ((r.visibility || (r.approved_for_aggregate ? 'published' : 'leaders_only')) === 'published'))
+      : [];
     const soulsSaved = impactRows
       .filter((r) => r.record_type === 'salvation')
       .reduce((s, r) => s + Number(r.count || 0), 0);
@@ -171,41 +194,66 @@ export async function GET() {
       .filter((r) => r.record_type === 'baptism')
       .reduce((s, r) => s + Number(r.count || 0), 0);
 
-    const visiblePrayers = prayerRows.filter((p) => isLeader || p.is_public_approved === true);
+    const visiblePrayers = canViewSection('scriptures')
+      ? prayerRows.filter((p) => isLeader || p.is_public_approved === true)
+      : [];
     const visibleComments = commentRows.filter((c) => isLeader || c.status === 'approved');
-    const visibleUpdates = updateRows.filter(
-      (u) => isLeader || (u.status === 'published' && new Date(u.publish_at) <= new Date())
-    );
-    const visibleLeaders = leaderRows.filter((l) => isLeader || l.is_active);
+    const visibleUpdates = canViewSection('updates')
+      ? updateRows.filter((u) => isLeader || (u.status === 'published' && new Date(u.publish_at) <= new Date()))
+      : [];
+    const visibleLeaders = canViewSection('leaders')
+      ? leaderRows.filter((l) => isLeader || l.is_active)
+      : [];
+    const visibleEvents = canViewSection('events')
+      ? (eventRows as Array<{ visibility?: string } & Record<string, unknown>>).filter((ev) => isItemPublic(ev))
+      : [];
 
     const todayPlan = getDailyPlanForDate(todayNairobi);
-    const hasTodayScripture = scriptureRows.some((s) => s.scripture_date === todayNairobi);
-    const resolvedScriptures = hasTodayScripture ? scriptureRows : [todayPlan.scripture, ...scriptureRows];
+    const visibleScriptureRows = canViewSection('scriptures')
+      ? scriptureRows.filter((s) => isItemPublic(s as { visibility?: string }))
+      : [];
+    const hasTodayScripture = visibleScriptureRows.some((s) => s.scripture_date === todayNairobi);
+    const resolvedScriptures = canViewSection('scriptures')
+      ? hasTodayScripture
+        ? visibleScriptureRows
+        : [todayPlan.scripture, ...visibleScriptureRows]
+      : [];
 
-    const hasTodaySermon = sermonRows.some((s) => s.sermon_date === todayNairobi);
-    const resolvedSermons = hasTodaySermon ? sermonRows : [todayPlan.sermon, ...sermonRows];
+    const visibleSermonRows = canViewSection('sermons')
+      ? sermonRows.filter((s) => isItemPublic(s as { visibility?: string }))
+      : [];
+    const hasTodaySermon = visibleSermonRows.some((s) => s.sermon_date === todayNairobi);
+    const resolvedSermons = canViewSection('sermons')
+      ? hasTodaySermon
+        ? visibleSermonRows
+        : [todayPlan.sermon, ...visibleSermonRows]
+      : [];
 
-    const visibleAlbums = isLeader
-      ? (albumRows as Array<{ id: string; is_published?: boolean } & Record<string, unknown>>)
-      : (albumRows as Array<{ id: string; is_published?: boolean } & Record<string, unknown>>).filter(
-          (a) => a.is_published === true
-        );
+    const visibleAlbums = canViewSection('media')
+      ? isLeader
+        ? (albumRows as Array<{ id: string; is_published?: boolean } & Record<string, unknown>>)
+        : (albumRows as Array<{ id: string; is_published?: boolean } & Record<string, unknown>>).filter(
+            (a) => a.is_published === true
+          )
+      : [];
     const publishedAlbumIds = new Set(visibleAlbums.map((a) => a.id));
 
-    const visibleMedia = isLeader
-      ? mediaRows
-      : (
-          mediaRows as Array<{
-            media_type?: string;
-            is_published?: boolean;
-            album_id?: string | null;
-          } & Record<string, unknown>>
-        ).filter((m) => {
-          if (m.media_type === 'video') return true;
-          if (m.is_published !== true) return false;
-          if (m.album_id && !publishedAlbumIds.has(m.album_id)) return false;
-          return true;
-        });
+    const visibleMedia = canViewSection('media')
+      ? isLeader
+        ? mediaRows
+        : (
+            mediaRows as Array<{
+              media_type?: string;
+              is_published?: boolean;
+              album_id?: string | null;
+            } & Record<string, unknown>>
+          ).filter((m) => {
+            if (m.media_type === 'video') return true;
+            if (m.is_published !== true) return false;
+            if (m.album_id && !publishedAlbumIds.has(m.album_id)) return false;
+            return true;
+          })
+      : [];
 
     return NextResponse.json({
       dbConfigured: true,
@@ -213,8 +261,12 @@ export async function GET() {
       user: profile,
       organization: sanitizedOrg,
       scriptures: resolvedScriptures,
-      events: eventRows,
-      leaders: visibleLeaders.length ? visibleLeaders : BROCHURE_FALLBACK_LEADERS,
+      events: visibleEvents,
+      leaders: canViewSection('leaders')
+        ? visibleLeaders.length
+          ? visibleLeaders
+          : BROCHURE_FALLBACK_LEADERS
+        : [],
       departments: [],
       worshipMembers: [],
       worshipSongs: [],

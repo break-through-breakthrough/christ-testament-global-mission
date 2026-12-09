@@ -6,6 +6,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { isFinanceOfficer } from '@/lib/permissions';
 import { exportAttendanceExcel, exportAttendancePdf } from '@/lib/reports';
 
@@ -19,7 +20,7 @@ export default function MinistryPage() {
     impactSummary,
   } = usePortal();
 
-  const canSeeFinance = isFinanceOfficer(user?.role);
+  const canSeeFinance = isFinanceOfficer(user);
   const [tab, setTab] = useState<'leaders' | 'projects' | 'attendance' | 'impact'>('leaders');
   const [attSearch, setAttSearch] = useState('');
   const [attDate, setAttDate] = useState('');
@@ -88,7 +89,7 @@ export default function MinistryPage() {
                 {leaders.map((l) => (
                   <div key={l.id} className="ctgm-surface border rounded p-6 flex flex-col sm:flex-row gap-5 items-start">
                     {l.photo_url ? (
-                      <img src={l.photo_url} alt={l.full_name} className="w-24 h-24 rounded object-cover border shrink-0" />
+                      <img src={optimizeCloudinaryUrl(l.photo_url, { width: 240 })} alt={l.full_name} className="w-24 h-24 rounded object-cover border shrink-0" />
                     ) : (
                       <div className="w-20 h-20 rounded ctgm-surface-alt border flex items-center justify-center font-serif-editorial text-2xl font-semibold shrink-0">
                         {l.full_name.split(' ').map((p) => p[0]).slice(0, 2).join('')}
@@ -155,7 +156,7 @@ export default function MinistryPage() {
                     {Array.isArray(p.photos) && p.photos.length > 0 && (
                       <div className="grid grid-cols-2 gap-2">
                         {p.photos.slice(0, 4).map((photoUrl, idx) => (
-                          <img key={idx} src={photoUrl} alt={`${p.name} progress`} className="w-full h-32 object-cover rounded border" />
+                          <img key={idx} src={optimizeCloudinaryUrl(photoUrl, { width: 640 })} alt={`${p.name} progress`} className="w-full h-32 object-cover rounded border" />
                         ))}
                       </div>
                     )}
@@ -324,37 +325,44 @@ export default function MinistryPage() {
               </div>
             </div>
 
-            <div className="ctgm-surface border rounded p-5">
-              <h2 className="font-serif-editorial text-xl font-semibold mb-3">Approved Evangelism & Baptism Summary</h2>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b ctgm-muted" style={{ borderColor: 'var(--ctgm-border)' }}>
-                      <th className="py-2 pr-3">Date</th>
-                      <th className="py-2 pr-3">Type</th>
-                      <th className="py-2 pr-3">Location</th>
-                      <th className="py-2 pr-3">Minister</th>
-                      <th className="py-2 pr-3">Follow-up</th>
-                      <th className="py-2 text-right">Count</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {impactSummary.records.map((rec) => (
-                      <tr key={rec.id} className="border-b last:border-0" style={{ borderColor: 'var(--ctgm-border)' }}>
-                        <td className="py-2.5 pr-3 font-mono-data">{rec.record_date}</td>
-                        <td className="py-2.5 pr-3 capitalize">{rec.record_type}</td>
-                        <td className="py-2.5 pr-3">{rec.location}</td>
-                        <td className="py-2.5 pr-3">{rec.minister_responsible || '—'}</td>
-                        <td className="py-2.5 pr-3">{rec.follow_up_progress || '—'}</td>
-                        <td className="py-2.5 text-right font-mono-data font-semibold">{rec.count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {impactSummary.records.length === 0 && (
-                  <p className="text-xs ctgm-muted py-6 text-center">No public impact records published yet.</p>
-                )}
-              </div>
+            <div className="ctgm-surface border rounded p-5 space-y-4">
+              <h2 className="font-serif-editorial text-xl font-semibold">Approved Ministry Impact Stories &amp; Summary</h2>
+              {impactSummary.records.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {impactSummary.records.map((rec) => (
+                    <div key={rec.id} className="ctgm-surface-alt border rounded p-4 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
+                          {rec.category || rec.record_type} · {rec.record_date}
+                        </span>
+                        <span className="px-2 py-0.5 rounded border font-mono-data font-semibold">
+                          Count: {rec.count}
+                        </span>
+                      </div>
+                      <div className="font-serif-editorial text-lg font-semibold">
+                        {rec.title || `${rec.record_type} — ${rec.location}`}
+                      </div>
+                      <div className="ctgm-muted">Location: {rec.location} · Minister: {rec.minister_responsible || 'CTGM Team'}</div>
+                      {rec.description && <p className="leading-relaxed">{rec.description}</p>}
+                      {rec.follow_up_progress && <p className="ctgm-muted"><strong>Follow-up:</strong> {rec.follow_up_progress}</p>}
+                      {Array.isArray(rec.photos) && rec.photos.length > 0 && (
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          {rec.photos.slice(0, 4).map((url, idx) => (
+                            <img
+                              key={idx}
+                              src={optimizeCloudinaryUrl(url, { width: 520 })}
+                              alt={rec.title || rec.location}
+                              className="w-full h-28 object-cover rounded border"
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs ctgm-muted py-4 text-center">No public impact records published yet.</p>
+              )}
             </div>
           </section>
         )}

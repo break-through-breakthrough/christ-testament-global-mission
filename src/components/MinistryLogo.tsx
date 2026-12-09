@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 
 export function MinistryLogo({
   logoUrl,
@@ -14,7 +15,7 @@ export function MinistryLogo({
   if (logoUrl) {
     return (
       <img
-        src={logoUrl}
+        src={optimizeCloudinaryUrl(logoUrl, { width: Math.max(120, widthPx * 3) })}
         alt={`${name} Official Logo`}
         style={{ width: widthPx, height: widthPx }}
         className="object-contain rounded bg-white/95 p-0.5 shrink-0 border border-black/10"

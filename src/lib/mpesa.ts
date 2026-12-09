@@ -6,14 +6,57 @@ export function formatKenyanMsisdn(input: string): string | null {
   return null;
 }
 
-export function isDarajaConfigured(): boolean {
-  return Boolean(
-    process.env.MPESA_CONSUMER_KEY &&
-      process.env.MPESA_CONSUMER_SECRET &&
-      process.env.MPESA_SHORTCODE &&
-      process.env.MPESA_PASSKEY &&
-      process.env.MPESA_CALLBACK_URL
-  );
+const REQUIRED_DARAJA_KEYS = [
+  'MPESA_CONSUMER_KEY',
+  'MPESA_CONSUMER_SECRET',
+  'MPESA_SHORTCODE',
+  'MPESA_PASSKEY',
+  'MPESA_CALLBACK_URL',
+] as const;
+
+export function getMissingDarajaKeys(env: NodeJS.ProcessEnv = process.env): string[] {
+  return REQUIRED_DARAJA_KEYS.filter((k) => !env[k]?.trim());
+}
+
+export function isDarajaConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return getMissingDarajaKeys(env).length === 0;
+}
+
+export async function getDarajaDiagnostics(testOauth = false) {
+  const missingKeys = getMissingDarajaKeys();
+  const environment = process.env.MPESA_ENVIRONMENT === 'production' ? 'production' : 'sandbox';
+  const callbackUrl =
+    process.env.MPESA_CALLBACK_URL?.trim() ||
+    '(Not set — configure https://<your-domain>/api/mpesa/callback)';
+  const configured = missingKeys.length === 0;
+
+  let oauthReachable: boolean | undefined;
+  let oauthMessage: string | undefined;
+
+  if (testOauth) {
+    if (!configured) {
+      oauthReachable = false;
+      oauthMessage = `Cannot test OAuth until missing env vars are set: ${missingKeys.join(', ')}`;
+    } else {
+      try {
+        await getDarajaAccessToken();
+        oauthReachable = true;
+        oauthMessage = `Successfully obtained Safaricom Daraja ${environment} access token.`;
+      } catch (err) {
+        oauthReachable = false;
+        oauthMessage = err instanceof Error ? err.message : 'Safaricom Daraja OAuth connection failed.';
+      }
+    }
+  }
+
+  return {
+    configured,
+    environment,
+    callbackUrl,
+    missingKeys,
+    oauthReachable,
+    oauthMessage,
+  };
 }
 
 function darajaBaseUrl(): string {
@@ -85,6 +128,11 @@ export async function initiateDarajaStkPush(params: {
     process.env.MPESA_TRANSACTION_TYPE?.trim() ||
     (tillNumber ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline');
 
+  const sanitizedRef =
+    params.accountReference.replace(/[^a-zA-Z0-9 _-]/g, '').trim().slice(0, 12) || 'CTGM';
+  const sanitizedDesc =
+    params.transactionDesc.replace(/[^a-zA-Z0-9 _-]/g, '').trim().slice(0, 13) || 'Contribution';
+
   const payload = {
     BusinessShortCode: shortcode,
     Password: password,
@@ -95,8 +143,8 @@ export async function initiateDarajaStkPush(params: {
     PartyB: txType === 'CustomerBuyGoodsOnline' && tillNumber ? tillNumber : shortcode,
     PhoneNumber: msisdn,
     CallBackURL: process.env.MPESA_CALLBACK_URL!,
-    AccountReference: params.accountReference.slice(0, 12),
-    TransactionDesc: params.transactionDesc.slice(0, 13),
+    AccountReference: sanitizedRef,
+    TransactionDesc: sanitizedDesc,
   };
 
   const res = await fetch(`${darajaBaseUrl()}/mpesa/stkpush/v1/processrequest`, {

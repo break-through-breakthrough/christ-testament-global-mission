@@ -6,6 +6,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { CommentsSection } from '@/components/CommentsSection';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import type { EventItem } from '@/lib/types';
 
 export default function EventsPage() {
@@ -61,7 +62,7 @@ export default function EventsPage() {
                   {ev.poster_url ? (
                     <div className="aspect-[16/10] bg-slate-100 overflow-hidden">
                       <img
-                        src={ev.poster_url}
+                        src={optimizeCloudinaryUrl(ev.poster_url, { width: 800 })}
                         alt={`${ev.title} Poster`}
                         style={{ objectPosition: ev.poster_position || 'center center' }}
                         className="w-full h-full object-cover"
@@ -139,7 +140,7 @@ export default function EventsPage() {
             {selected.poster_url && (
               <div className="relative bg-black">
                 <img
-                  src={selected.poster_url}
+                  src={optimizeCloudinaryUrl(selected.poster_url, { width: 1400 })}
                   alt={selected.title}
                   style={{ objectPosition: selected.poster_position || 'center center' }}
                   className="w-full max-h-80 object-contain mx-auto"
@@ -202,7 +203,7 @@ export default function EventsPage() {
                   <h3 className="text-xs font-semibold uppercase tracking-wider ctgm-muted">Event Photographs</h3>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {selected.additional_photos.map((url, idx) => (
-                      <img key={idx} src={url} alt={`Event photo ${idx + 1}`} className="w-full h-28 object-cover rounded border" />
+                      <img key={idx} src={optimizeCloudinaryUrl(url, { width: 640 })} alt={`Event photo ${idx + 1}`} className="w-full h-28 object-cover rounded border" />
                     ))}
                   </div>
                 </div>

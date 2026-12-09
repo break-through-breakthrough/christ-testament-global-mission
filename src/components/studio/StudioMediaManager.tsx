@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { CheckSquare, Eye, EyeOff, FolderPlus, FolderOpen, Pencil, Square, Trash2, Upload } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { CheckSquare, Eye, EyeOff, FolderPlus, FolderOpen, ImageIcon, Pencil, Square, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { getNairobiToday } from '@/lib/daily-cycle';
-import { canRectifyExisting } from '@/lib/permissions';
+import { canRectifyExisting, hasPermission } from '@/lib/permissions';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import type { MediaAlbumItem, MediaGalleryItem, SermonItem } from '@/lib/types';
 
@@ -28,6 +29,8 @@ const MEDIA_CATEGORIES = [
 export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void }) {
   const { sermons, mediaAlbums, media, user, refresh } = usePortal();
   const canRectify = canRectifyExisting(user);
+  const canManageMedia = hasPermission(user, 'media.manage') || canRectify;
+  const uploadFormRef = useRef<HTMLFormElement | null>(null);
   const today = getNairobiToday();
 
   const [subTab, setSubTab] = useState<'photos' | 'sermons'>('photos');
@@ -77,6 +80,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
 
   // Edit single album
   const [editingAlbum, setEditingAlbum] = useState<MediaAlbumItem | null>(null);
+  const [uploadingCover, setUploadingCover] = useState(false);
   // Edit single photo
   const [editingPhoto, setEditingPhoto] = useState<MediaGalleryItem | null>(null);
   const [replacingPhoto, setReplacingPhoto] = useState(false);
@@ -274,7 +278,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
           </div>
 
           {/* 1. Bulk Photo Upload + Group / Album Creator */}
-          <form onSubmit={handleBulkUpload} className="ctgm-surface border rounded p-6 space-y-4">
+          <form ref={uploadFormRef} onSubmit={handleBulkUpload} className="ctgm-surface border rounded p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-serif-editorial text-2xl font-semibold flex items-center gap-2">
                 <FolderPlus className="w-5 h-5" /> Bulk Upload Multiple Photos into an Album / Group
@@ -421,94 +425,113 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
             {mediaAlbums.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {mediaAlbums.map((alb) => {
-                  const albCount = imageItems.filter((p) => p.album_id === alb.id).length;
-                  const albPubCount = imageItems.filter((p) => p.album_id === alb.id && p.is_published).length;
+                  const albPhotos = imageItems.filter((p) => p.album_id === alb.id);
+                  const albCount = albPhotos.length;
+                  const albPubCount = albPhotos.filter((p) => p.is_published).length;
+                  const coverSrc = alb.cover_url || albPhotos[0]?.media_url || null;
                   return (
                     <div
                       key={alb.id}
-                      className={`ctgm-surface-alt border rounded p-4 space-y-2.5 ${
+                      className={`ctgm-surface-alt border rounded overflow-hidden flex flex-col ${
                         openAlbumId === alb.id ? 'ring-2 ring-[#8B6F3E]' : ''
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-mono-data text-[11px] ctgm-muted">
-                            {alb.album_date} · {alb.category}
-                          </div>
-                          <div className="font-serif-editorial text-lg font-semibold">{alb.title}</div>
+                      {coverSrc ? (
+                        <img
+                          src={optimizeCloudinaryUrl(coverSrc, { width: 640 })}
+                          alt={alb.title}
+                          className="w-full h-36 object-cover border-b"
+                          style={{ borderColor: 'var(--ctgm-border)' }}
+                        />
+                      ) : (
+                        <div className="w-full h-36 ctgm-surface border-b flex items-center justify-center ctgm-muted gap-1.5" style={{ borderColor: 'var(--ctgm-border)' }}>
+                          <ImageIcon className="w-4 h-4" /> No Cover Photo Yet
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                            alb.is_published
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {alb.is_published ? 'Published' : 'Private'}
-                        </span>
-                      </div>
-                      {alb.description && <p className="ctgm-muted line-clamp-2">{alb.description}</p>}
-                      <div className="ctgm-muted font-mono-data">
-                        {albCount} total ({albPubCount} published)
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenAlbumId(alb.id);
-                            setSelectedPhotoIds([]);
-                          }}
-                          className="px-2.5 py-1 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <FolderOpen className="w-3 h-3" /> Open Photos
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUploadMode('existing');
-                            setSelectedTargetAlbumId(alb.id);
-                          }}
-                          className="px-2.5 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
-                        >
-                          + Add Photos
-                        </button>
-                        {canRectify && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => toggleAlbumPublish(alb)}
-                              className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      )}
+                      <div className="p-4 space-y-2.5 flex-1 flex flex-col justify-between">
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="font-mono-data text-[11px] ctgm-muted">
+                                {alb.album_date} · {alb.category}
+                              </div>
+                              <div className="font-serif-editorial text-lg font-semibold">{alb.title}</div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                                alb.is_published
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
                             >
-                              {alb.is_published ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                              {alb.is_published ? 'Unpublish' : 'Publish'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingAlbum({ ...alb })}
-                              className="px-2.5 py-1 rounded border ctgm-surface cursor-pointer"
-                            >
-                              <Pencil className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const res = await fetch(`/api/admin/resource?table=media_albums&id=${alb.id}`, {
-                                  method: 'DELETE',
-                                });
-                                if (res.ok) {
-                                  if (openAlbumId === alb.id) setOpenAlbumId(null);
-                                  await refresh();
-                                  onSaved('Album deleted (existing photos unlinked cleanly).');
-                                } else {
-                                  await reportError(res, 'Could not delete album.');
-                                }
-                              }}
-                              className="px-2 py-1 rounded text-red-600 cursor-pointer ml-auto"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
+                              {alb.is_published ? 'Published' : 'Private'}
+                            </span>
+                          </div>
+                          {alb.description && <p className="ctgm-muted line-clamp-2">{alb.description}</p>}
+                          <div className="ctgm-muted font-mono-data">
+                            {albCount} total ({albPubCount} published)
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenAlbumId(alb.id);
+                              setSelectedPhotoIds([]);
+                            }}
+                            className="px-2.5 py-1 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <FolderOpen className="w-3 h-3" /> Open Photos
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUploadMode('existing');
+                              setSelectedTargetAlbumId(alb.id);
+                              uploadFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }}
+                            className="px-2.5 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
+                          >
+                            + Add Photos
+                          </button>
+                          {canManageMedia && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => toggleAlbumPublish(alb)}
+                                className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {alb.is_published ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                                {alb.is_published ? 'Unpublish' : 'Publish'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingAlbum({ ...alb })}
+                                className="px-2.5 py-1 rounded border ctgm-surface cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await fetch(`/api/admin/resource?table=media_albums&id=${alb.id}`, {
+                                    method: 'DELETE',
+                                  });
+                                  if (res.ok) {
+                                    if (openAlbumId === alb.id) setOpenAlbumId(null);
+                                    await refresh();
+                                    onSaved('Album deleted (existing photos unlinked cleanly).');
+                                  } else {
+                                    await reportError(res, 'Could not delete album.');
+                                  }
+                                }}
+                                className="px-2 py-1 rounded text-red-600 cursor-pointer ml-auto"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -518,7 +541,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
               <p className="ctgm-muted">No photo groups yet. Use the form above to create one and bulk upload photos.</p>
             )}
 
-            {/* Inline Album Editor */}
+            {/* Inline Album Editor + Cover Thumbnail Picker */}
             {editingAlbum && (
               <form
                 onSubmit={async (e) => {
@@ -534,6 +557,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                         description: editingAlbum.description,
                         album_date: editingAlbum.album_date,
                         category: editingAlbum.category,
+                        cover_url: editingAlbum.cover_url || null,
                         is_published: editingAlbum.is_published,
                         updated_at: new Date().toISOString(),
                       },
@@ -545,11 +569,11 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   }
                   setEditingAlbum(null);
                   await refresh();
-                  onSaved('Album updated.');
+                  onSaved('Album and cover thumbnail updated.');
                 }}
-                className="border rounded p-4 ctgm-surface space-y-2.5"
+                className="border rounded p-4 ctgm-surface space-y-3"
               >
-                <div className="font-semibold">Edit Album: {editingAlbum.title}</div>
+                <div className="font-semibold">Edit Album &amp; Cover Thumbnail: {editingAlbum.title}</div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     type="text"
@@ -581,8 +605,79 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   onChange={(e) => setEditingAlbum({ ...editingAlbum, description: e.target.value })}
                   className="w-full px-3 py-2 rounded border ctgm-surface"
                 />
+
+                <div className="ctgm-surface-alt border rounded p-3 space-y-2.5">
+                  <div className="font-semibold">Album Cover Thumbnail (Auto-falls back to 1st photo if blank)</div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {(editingAlbum.cover_url || imageItems.find((p) => p.album_id === editingAlbum.id)?.media_url) && (
+                      <img
+                        src={optimizeCloudinaryUrl(
+                          editingAlbum.cover_url || imageItems.find((p) => p.album_id === editingAlbum.id)?.media_url,
+                          { width: 320 }
+                        )}
+                        alt="Album cover preview"
+                        className="w-24 h-16 object-cover rounded border"
+                      />
+                    )}
+                    <label className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" /> {uploadingCover ? 'Uploading Cover...' : 'Upload Custom Cover'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!f) return;
+                          setUploadingCover(true);
+                          const up = await uploadFileToMediaStorage(f, 'media-gallery');
+                          setUploadingCover(false);
+                          if (up.ok) setEditingAlbum((a) => (a ? { ...a, cover_url: up.url } : null));
+                          else onSaved(`Error: ${up.error}`);
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                    {editingAlbum.cover_url && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingAlbum({ ...editingAlbum, cover_url: null })}
+                        className="px-3 py-1.5 rounded border border-red-300 text-red-700 cursor-pointer"
+                      >
+                        Reset to 1st Photo
+                      </button>
+                    )}
+                  </div>
+
+                  {imageItems.filter((p) => p.album_id === editingAlbum.id).length > 0 && (
+                    <div className="space-y-1">
+                      <div className="ctgm-muted">Or select a cover thumbnail from photos in this album:</div>
+                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                        {imageItems
+                          .filter((p) => p.album_id === editingAlbum.id)
+                          .slice(0, 12)
+                          .map((ph) => (
+                            <button
+                              key={ph.id}
+                              type="button"
+                              onClick={() => setEditingAlbum({ ...editingAlbum, cover_url: ph.media_url })}
+                              className={`rounded overflow-hidden border-2 cursor-pointer ${
+                                editingAlbum.cover_url === ph.media_url ? 'border-[#8B6F3E]' : 'border-transparent'
+                              }`}
+                            >
+                              <img
+                                src={optimizeCloudinaryUrl(ph.media_url, { width: 160 })}
+                                alt={ph.title}
+                                className="w-12 h-9 object-cover"
+                              />
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex gap-2">
-                  <button type="submit" className="px-4 py-1.5 rounded ctgm-btn-primary font-semibold cursor-pointer">
+                  <button type="submit" disabled={uploadingCover} className="px-4 py-1.5 rounded ctgm-btn-primary font-semibold cursor-pointer">
                     Save Album Changes
                   </button>
                   <button type="button" onClick={() => setEditingAlbum(null)} className="px-4 py-1.5 rounded border cursor-pointer">
@@ -617,7 +712,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                     {f === 'unpublished' ? 'Private (Unpublished)' : f}
                   </button>
                 ))}
-                {filteredPhotos.length > 0 && canRectify && (
+                {filteredPhotos.length > 0 && canManageMedia && (
                   <button
                     type="button"
                     onClick={() => {
@@ -635,7 +730,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
               </div>
             </div>
 
-            {selectedPhotoIds.length > 0 && canRectify && (
+            {selectedPhotoIds.length > 0 && canManageMedia && (
               <div className="ctgm-surface-alt border rounded p-3 flex flex-wrap items-center gap-2">
                 <span className="font-semibold">{selectedPhotoIds.length} Selected:</span>
                 <button
@@ -713,7 +808,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
               >
                 <div className="font-semibold">Edit Photo Details / Replace Image</div>
                 <div className="flex flex-col sm:flex-row gap-4 items-start">
-                  <img src={editingPhoto.media_url} alt={editingPhoto.title} className="w-32 h-24 object-cover rounded border shrink-0" />
+                  <img src={optimizeCloudinaryUrl(editingPhoto.media_url, { width: 400 })} alt={editingPhoto.title} className="w-32 h-24 object-cover rounded border shrink-0" />
                   <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
                     <input
                       type="text"
@@ -793,7 +888,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                 return (
                   <div key={ph.id} className="ctgm-surface-alt border rounded overflow-hidden flex flex-col">
                     <div className="relative">
-                      <img src={ph.media_url} alt={ph.title} className="w-full h-44 object-cover" />
+                      <img src={optimizeCloudinaryUrl(ph.media_url, { width: 640 })} alt={ph.title} className="w-full h-44 object-cover" />
                       <span
                         className={`absolute top-2 right-2 px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
                           ph.is_published ? 'bg-emerald-600 text-white' : 'bg-amber-600 text-white'
@@ -801,7 +896,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       >
                         {ph.is_published ? 'Published' : 'Private'}
                       </span>
-                      {canRectify && (
+                      {canManageMedia && (
                         <button
                           type="button"
                           onClick={() =>
@@ -822,7 +917,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       <div className="font-semibold truncate">{ph.title}</div>
                       {ph.caption && <p className="ctgm-muted line-clamp-2">{ph.caption}</p>}
                     </div>
-                    {canRectify && (
+                    {canManageMedia && (
                       <div className="px-3 pb-3 flex flex-wrap gap-1.5">
                         <button
                           type="button"

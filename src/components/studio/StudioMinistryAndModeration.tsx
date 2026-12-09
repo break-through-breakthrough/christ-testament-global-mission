@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Plus, Trash2, Upload } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { hasPermission, canRectifyExisting } from '@/lib/permissions';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import { StudioUsersManager } from './StudioUsersManager';
 
@@ -58,6 +59,7 @@ export function StudioMinistryModeration({
     expected_completion_date: '',
     photos: [] as string[],
     status: 'active',
+    visibility: 'published' as 'published' | 'leaders_only' | 'unpublished',
   };
   const [prjForm, setPrjForm] = useState(emptyProject);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
@@ -194,7 +196,7 @@ export function StudioMinistryModeration({
                 />
               </label>
               {leaderForm.photo_url && (
-                <img src={leaderForm.photo_url} alt="Leader portrait preview" className="w-10 h-10 rounded-full object-cover border" />
+                <img src={optimizeCloudinaryUrl(leaderForm.photo_url, { width: 200 })} alt="Leader portrait preview" className="w-10 h-10 rounded-full object-cover border" />
               )}
             </div>
             <textarea rows={2} placeholder="Biography" value={leaderForm.biography} onChange={(e) => setLeaderForm({ ...leaderForm, biography: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
@@ -212,7 +214,7 @@ export function StudioMinistryModeration({
               <div key={l.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   {l.photo_url ? (
-                    <img src={l.photo_url} alt={l.full_name} className="w-10 h-10 rounded-full object-cover border shrink-0" />
+                    <img src={optimizeCloudinaryUrl(l.photo_url, { width: 200 })} alt={l.full_name} className="w-10 h-10 rounded-full object-cover border shrink-0" />
                   ) : (
                     <div className="w-10 h-10 rounded-full ctgm-surface border flex items-center justify-center font-semibold shrink-0">
                       {l.full_name.split(' ').map((p) => p[0]).slice(0, 2).join('')}
@@ -431,6 +433,11 @@ export function StudioMinistryModeration({
             <select value={prjForm.status} onChange={(e) => setPrjForm({ ...prjForm, status: e.target.value })} className="px-3 py-2 rounded border ctgm-surface">
               <option value="planned">Planned</option><option value="active">Active</option><option value="completed">Completed</option>
             </select>
+            <select value={prjForm.visibility} onChange={(e) => setPrjForm({ ...prjForm, visibility: e.target.value as 'published' | 'leaders_only' | 'unpublished' })} className="px-3 py-2 rounded border ctgm-surface sm:col-span-2">
+              <option value="published">Visibility: Public (Everyone Can View Project Details)</option>
+              <option value="leaders_only">Visibility: Leaders Only</option>
+              <option value="unpublished">Visibility: Unpublished (Hidden from Public &amp; Members)</option>
+            </select>
             <input type="date" value={prjForm.start_date} onChange={(e) => setPrjForm({ ...prjForm, start_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
             <input type="date" value={prjForm.expected_completion_date} onChange={(e) => setPrjForm({ ...prjForm, expected_completion_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
           </div>
@@ -461,32 +468,38 @@ export function StudioMinistryModeration({
           {projects.map((p) => (
             <div key={p.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-2">
               <div>
-                <div className="font-semibold">{p.name}</div>
-                <div className="ctgm-muted font-mono-data">{p.location} · Budget KES {Number(p.budget_kes || 0).toLocaleString()}</div>
+                <div className="font-semibold">
+                  {p.name}{' '}
+                  <span className="ml-1 px-1.5 py-0.5 rounded border text-[10px]">
+                    {p.visibility || 'published'}
+                  </span>
+                </div>
+                <div className="ctgm-muted font-mono-data">{p.location} · Status: {p.status}</div>
               </div>
-              {canRectify && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingProjectId(p.id);
-                      setPrjForm({
-                        name: p.name,
-                        description: p.description || '',
-                        location: p.location || '',
-                        objectives: p.objectives || '',
-                        project_leader: p.project_leader || '',
-                        budget_kes: String(p.budget_kes || ''),
-                        start_date: p.start_date || '',
-                        expected_completion_date: p.expected_completion_date || '',
-                        photos: p.photos || [],
-                        status: p.status,
-                      });
-                    }}
-                    className="underline cursor-pointer"
-                  >
-                    Edit
-                  </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProjectId(p.id);
+                    setPrjForm({
+                      name: p.name,
+                      description: p.description || '',
+                      location: p.location || '',
+                      objectives: p.objectives || '',
+                      project_leader: p.project_leader || '',
+                      budget_kes: String(p.budget_kes || ''),
+                      start_date: p.start_date || '',
+                      expected_completion_date: p.expected_completion_date || '',
+                      photos: p.photos || [],
+                      status: p.status,
+                      visibility: (p.visibility || 'published') as 'published' | 'leaders_only' | 'unpublished',
+                    });
+                  }}
+                  className="underline cursor-pointer"
+                >
+                  Edit
+                </button>
+                {canRectify && (
                   <button
                     type="button"
                     onClick={async () => {
@@ -502,8 +515,8 @@ export function StudioMinistryModeration({
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           ))}
         </div>

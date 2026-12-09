@@ -4,8 +4,8 @@ import path from 'path';
 import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from './db';
-import { hasPermission } from './permissions';
-import type { UserProfile } from './types';
+import { OFFICIAL_MANAGER_EMAIL, hasPermission } from './permissions';
+import type { RoleName, UserProfile } from './types';
 
 export const QUICK_PIN_COOKIE = 'ctgm_manager_pin';
 export const SESSION_COOKIE = 'ctgm_session';
@@ -129,17 +129,42 @@ export async function getQuickPinManagerProfile(): Promise<UserProfile | null> {
     const cookieStore = await cookies();
     const token = cookieStore.get(QUICK_PIN_COOKIE)?.value;
     if (!verifyQuickPinToken(token)) return null;
+
+    let linkedProfile: (UserProfile & Record<string, unknown>) | null = null;
+    if (isDatabaseConfigured()) {
+      try {
+        linkedProfile = await dbQueryOne<UserProfile & Record<string, unknown>>(
+          `select id, full_name, email, avatar_url, role, department, position_title,
+                  custom_permissions, notifications_enabled, notification_preferences, is_active,
+                  neon_auth_user_id, created_at
+           from public.user_profiles
+           where lower(trim(email)) = $1 and is_active = true
+           limit 1`,
+          [OFFICIAL_MANAGER_EMAIL]
+        );
+      } catch {
+        linkedProfile = null;
+      }
+    }
+
+    const effectiveRole: RoleName =
+      linkedProfile && (linkedProfile.role === 'super_administrator' || linkedProfile.role === 'administrator')
+        ? linkedProfile.role
+        : 'manager';
+
     return {
-      id: 'manager-quick-pin',
-      full_name: 'Manager Portal Session',
-      email: 'frednyongesa26@gmail.com',
-      role: 'administrator',
-      department: 'Executive Management',
-      position_title: 'Authorized Manager (Quick PIN)',
-      custom_permissions: [],
-      notifications_enabled: true,
+      id: linkedProfile?.id || 'manager-quick-pin',
+      full_name: linkedProfile?.full_name || 'CTGM Official Manager',
+      email: OFFICIAL_MANAGER_EMAIL,
+      avatar_url: linkedProfile?.avatar_url || null,
+      role: effectiveRole,
+      department: linkedProfile?.department || 'Executive Management',
+      position_title: `Authorized Manager (${OFFICIAL_MANAGER_EMAIL})`,
+      custom_permissions: linkedProfile?.custom_permissions || [],
+      notifications_enabled: linkedProfile?.notifications_enabled ?? true,
       is_active: true,
-      created_at: new Date().toISOString(),
+      neon_auth_user_id: linkedProfile?.neon_auth_user_id || null,
+      created_at: linkedProfile?.created_at || new Date().toISOString(),
     };
   } catch {
     return null;
@@ -157,7 +182,7 @@ export async function getSessionUserProfile(): Promise<UserProfile | null> {
           `select id, full_name, email, avatar_url, role, department, position_title,
                   custom_permissions, notifications_enabled, notification_preferences, is_active,
                   last_login_at, login_count, previous_role, previous_custom_permissions,
-                  role_temp_start_at, role_temp_expires_at, created_at
+                  role_temp_start_at, role_temp_expires_at, neon_auth_user_id, created_at
            from public.user_profiles
            where id = $1 and is_active = true`,
           [verified.userId]

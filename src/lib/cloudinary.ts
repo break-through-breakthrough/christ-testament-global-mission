@@ -7,6 +7,10 @@ interface CloudinaryCredentials {
   uploadPreset?: string;
 }
 
+// Incoming upload compression & dimension limit for all uploaded images:
+// quality: "auto", width: 2000, height: 2000, crop: "limit" (retains aspect ratio, never upscales smaller images).
+export const CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION = 'c_limit,h_2000,q_auto,w_2000';
+
 export function getCloudinaryCredentials(): CloudinaryCredentials | null {
   const url = process.env.CLOUDINARY_URL?.trim();
   if (url && url.startsWith('cloudinary://')) {
@@ -54,7 +58,7 @@ export async function uploadBufferToCloudinary(params: {
   fileName: string;
   mimeType: string;
   folder: string;
-}): Promise<{ secureUrl: string; publicId: string }> {
+}): Promise<{ secureUrl: string; publicId: string; resourceType: 'image' | 'video' | 'raw' }> {
   const creds = getCloudinaryCredentials();
   if (!creds) {
     throw new Error(
@@ -63,19 +67,40 @@ export async function uploadBufferToCloudinary(params: {
   }
 
   const isPdf = params.mimeType === 'application/pdf' || /\.pdf$/i.test(params.fileName);
-  const resourceType = isPdf ? 'raw' : 'image';
+  const isVideo =
+    params.mimeType.startsWith('video/') || /\.(mp4|mov|webm|m4v|avi)$/i.test(params.fileName);
+  const resourceType: 'image' | 'video' | 'raw' = isPdf ? 'raw' : isVideo ? 'video' : 'image';
+
   const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(creds.cloudName)}/${resourceType}/upload`;
+  const folderPath = `ctgm/${params.folder}`;
 
   const fd = new FormData();
   const blob = new Blob([new Uint8Array(params.buffer)], {
     type: params.mimeType || 'application/octet-stream',
   });
   fd.append('file', blob, params.fileName);
-  fd.append('folder', `ctgm/${params.folder}`);
+  fd.append('folder', folderPath);
+
+  // Only compress image uploads; NEVER apply image compression transformations to videos or raw PDFs
+  const transformation = resourceType === 'image' ? CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION : undefined;
+  if (transformation) {
+    fd.append('transformation', transformation);
+  }
 
   if (creds.apiKey && creds.apiSecret) {
     const timestamp = Math.floor(Date.now() / 1000).toString();
-    const toSign = `folder=ctgm/${params.folder}&timestamp=${timestamp}${creds.apiSecret}`;
+    const signParams: Record<string, string> = {
+      folder: folderPath,
+      timestamp,
+    };
+    if (transformation) {
+      signParams.transformation = transformation;
+    }
+    const toSign =
+      Object.keys(signParams)
+        .sort()
+        .map((k) => `${k}=${signParams[k]}`)
+        .join('&') + creds.apiSecret;
     const signature = crypto.createHash('sha1').update(toSign).digest('hex');
     fd.append('timestamp', timestamp);
     fd.append('api_key', creds.apiKey);
@@ -101,5 +126,6 @@ export async function uploadBufferToCloudinary(params: {
   return {
     secureUrl: String(json.secure_url),
     publicId: String(json.public_id || ''),
+    resourceType,
   };
 }

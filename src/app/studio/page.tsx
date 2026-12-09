@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { AuthDialog } from '@/components/AuthDialog';
-import { ROLE_LABELS, isFinanceOfficer, isLeadershipRole } from '@/lib/permissions';
+import { ROLE_LABELS, canAccessStudio, hasPermission } from '@/lib/permissions';
 import { StudioOrgAndSecurity } from '@/components/studio/StudioOrgAndTheme';
 import { StudioEventsAttendanceScriptures } from '@/components/studio/StudioEventsAndAttendance';
 import { StudioFinanceMpesaImpact } from '@/components/studio/StudioFinanceAndMpesa';
@@ -15,9 +15,11 @@ import { StudioExcelImport } from '@/components/studio/StudioExcelImport';
 import { StudioMinutes } from '@/components/studio/StudioMinutes';
 import { StudioMediaManager } from '@/components/studio/StudioMediaManager';
 import { StudioNotifications } from '@/components/studio/StudioNotifications';
+import { StudioSectionVisibility } from '@/components/studio/StudioSectionVisibility';
 
 type StudioTab =
   | 'org'
+  | 'sections'
   | 'scriptures'
   | 'events'
   | 'attendance'
@@ -36,25 +38,26 @@ type StudioTab =
   | 'reports'
   | 'import';
 
-const STUDIO_NAV: Array<{ id: StudioTab; label: string; financeOnly?: boolean }> = [
-  { id: 'org', label: '1. Organization, Logo & Contact' },
-  { id: 'scriptures', label: '2. Daily Scriptures' },
-  { id: 'events', label: '3. Events & Posters' },
-  { id: 'attendance', label: '4. Daily Attendance Lists' },
-  { id: 'finance', label: '5. Financial Records', financeOnly: true },
-  { id: 'mpesa', label: '6. M-Pesa Settings & Verification', financeOnly: true },
-  { id: 'impact', label: '7. Souls Saved & Baptisms' },
-  { id: 'leaders', label: '8. Leadership Directory' },
-  { id: 'minutes', label: "9. Leaders' Minutes & Records" },
-  { id: 'projects', label: '10. Projects' },
-  { id: 'media', label: '11. Sermons, Albums & Gallery' },
-  { id: 'moderation', label: '12. Updates, Prayers & Comments' },
-  { id: 'theme', label: '13. Theme Studio' },
-  { id: 'users', label: '14. Members, Roles & Audit Logs' },
-  { id: 'security', label: '15. Authorization Code & Quick PIN' },
-  { id: 'reports', label: '16. Reports & Analytics' },
-  { id: 'import', label: '17. Excel Sheet Import' },
-  { id: 'notifications', label: '18. Mobile Push Alerts' },
+const STUDIO_NAV: Array<{ id: StudioTab; label: string; permissions: string[] }> = [
+  { id: 'org', label: '1. Organization, Logo & Contact', permissions: ['org.manage'] },
+  { id: 'sections', label: '2. Publish / Hide Website Sections', permissions: ['sections.publish', 'org.manage'] },
+  { id: 'scriptures', label: '3. Daily Scriptures & Prayers', permissions: ['scriptures.manage'] },
+  { id: 'events', label: '4. Events & Posters', permissions: ['events.manage'] },
+  { id: 'attendance', label: '5. Daily Attendance Lists', permissions: ['attendance.manage'] },
+  { id: 'finance', label: '6. Financial Records', permissions: ['finance.manage'] },
+  { id: 'mpesa', label: '7. M-Pesa Settings & Verification', permissions: ['mpesa.manage'] },
+  { id: 'impact', label: '8. Impact Records & Souls', permissions: ['impact.manage'] },
+  { id: 'leaders', label: '9. Leadership Directory', permissions: ['leaders.manage'] },
+  { id: 'minutes', label: "10. Leaders' Minutes & Records", permissions: ['minutes.manage'] },
+  { id: 'projects', label: '11. Projects', permissions: ['projects.manage'] },
+  { id: 'media', label: '12. Sermons, Albums & Gallery', permissions: ['media.manage', 'sermons.manage'] },
+  { id: 'moderation', label: '13. Updates, Prayers & Comments', permissions: ['updates.manage', 'prayers.view', 'comments.moderate'] },
+  { id: 'theme', label: '14. Theme Studio', permissions: ['theme.manage'] },
+  { id: 'users', label: '15. Members, Sections & Audit Logs', permissions: ['users.manage'] },
+  { id: 'security', label: '16. Authorization Code & Quick PIN', permissions: ['security.manage'] },
+  { id: 'reports', label: '17. Reports & Analytics', permissions: ['reports.export', 'finance.manage'] },
+  { id: 'import', label: '18. Excel Sheet Import', permissions: ['attendance.manage', 'org.manage'] },
+  { id: 'notifications', label: '19. Mobile Push Alerts', permissions: ['updates.manage', 'org.manage'] },
 ];
 
 export default function StudioPage() {
@@ -65,6 +68,20 @@ export default function StudioPage() {
   const [pinError, setPinError] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+
+  const visibleNav = useMemo(
+    () =>
+      STUDIO_NAV.filter((item) =>
+        item.permissions.some((perm) => hasPermission(user, perm))
+      ),
+    [user]
+  );
+
+  useEffect(() => {
+    if (visibleNav.length > 0 && !visibleNav.some((item) => item.id === tab)) {
+      setTab(visibleNav[0].id);
+    }
+  }, [visibleNav, tab]);
 
   const notify = (msg: string) => {
     setStatusMsg(msg);
@@ -92,7 +109,7 @@ export default function StudioPage() {
     }
   };
 
-  const authorized = isLeadershipRole(user?.role);
+  const authorized = canAccessStudio(user);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -145,17 +162,41 @@ export default function StudioPage() {
                 </div>
                 <h2 className="font-serif-editorial text-3xl font-semibold">Leadership Email Login</h2>
                 <p className="text-xs ctgm-muted leading-relaxed">
-                  Sign in with your personal Leadership account (Super Administrator, Administrator, General Secretary, Treasurer, Pastor, or Department Leader) for role-scoped permissions and audit trails.
+                  {user
+                    ? `Currently signed in as ${user.full_name} (${user.email}) — Ordinary Member. If a Manager just assigned you section responsibilities, click Refresh Permissions below or sign out to switch accounts.`
+                    : 'Sign in with your personal registered Gmail / Leadership account to load your latest section permissions directly from Neon.'}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAuthOpen(true)}
-                  className="px-5 py-2.5 rounded ctgm-btn-primary text-xs font-semibold uppercase tracking-wider cursor-pointer"
-                >
-                  Leadership Sign In / Register
-                </button>
+              <div className="flex flex-wrap gap-2.5 pt-2">
+                {user ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => refresh()}
+                      className="px-4 py-2.5 rounded ctgm-btn-primary text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                    >
+                      Refresh My Permissions
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await signOut();
+                        setAuthOpen(true);
+                      }}
+                      className="px-4 py-2.5 rounded border ctgm-surface text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                    >
+                      Sign Out &amp; Switch Account
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAuthOpen(true)}
+                    className="px-5 py-2.5 rounded ctgm-btn-primary text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                  >
+                    Leadership Sign In / Register
+                  </button>
+                )}
                 <Link
                   href="/"
                   className="px-5 py-2.5 rounded border ctgm-surface text-xs font-semibold uppercase tracking-wider"
@@ -177,15 +218,25 @@ export default function StudioPage() {
                 </h1>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Link href="/" className="px-4 py-2 rounded border ctgm-surface text-xs font-semibold">
-                  View Public Website
+                <button
+                  type="button"
+                  onClick={() => refresh()}
+                  className="px-3.5 py-2 rounded border ctgm-surface text-xs font-semibold cursor-pointer"
+                >
+                  Refresh Permissions
+                </button>
+                <Link href="/profile" className="px-3.5 py-2 rounded border ctgm-surface text-xs font-semibold">
+                  Member Profile
+                </Link>
+                <Link href="/" className="px-3.5 py-2 rounded border ctgm-surface text-xs font-semibold">
+                  Public Website
                 </Link>
                 <button
                   type="button"
                   onClick={signOut}
                   className="px-4 py-2 rounded border border-red-300 text-red-700 text-xs font-semibold cursor-pointer"
                 >
-                  Lock Manager Portal
+                  Sign Out / Lock Portal
                 </button>
               </div>
             </div>
@@ -204,7 +255,7 @@ export default function StudioPage() {
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <aside className="lg:col-span-3 ctgm-surface border rounded p-3 h-fit space-y-1">
-                {STUDIO_NAV.filter((item) => !item.financeOnly || isFinanceOfficer(user?.role)).map((item) => (
+                {visibleNav.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -222,6 +273,7 @@ export default function StudioPage() {
                 {(tab === 'org' || tab === 'theme' || tab === 'security') && (
                   <StudioOrgAndSecurity section={tab} onSaved={notify} />
                 )}
+                {tab === 'sections' && <StudioSectionVisibility onSaved={notify} />}
                 {(tab === 'scriptures' || tab === 'events' || tab === 'attendance') && (
                   <StudioEventsAttendanceScriptures section={tab} onSaved={notify} />
                 )}

@@ -198,7 +198,9 @@ export function AuthDialog({
           {portalGroup === 'quick_pin' ? (
             <form onSubmit={handleQuickPinUnlock} className="space-y-4">
               <p className="text-xs ctgm-muted leading-relaxed">
-                Enter the authorized Manager Portal Quick PIN to unlock the Leadership Management Studio.
+                Enter the authorized Manager Portal Quick PIN linked to{' '}
+                <strong>christtestamentglobalmission@gmail.com</strong> to open the Manager Dashboard. Separate from
+                ordinary member accounts.
               </p>
               <div>
                 <label className="block text-xs font-medium mb-1">Manager Quick PIN</label>

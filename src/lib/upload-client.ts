@@ -1,10 +1,10 @@
 'use client';
 
-export async function optimizeImageFileForUpload(file: File, maxDim = 1600): Promise<File> {
-  if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name)) {
+export async function optimizeImageFileForUpload(file: File, maxDim = 2000): Promise<File> {
+  if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp)$/i.test(file.name)) {
     return file;
   }
-  // Skip SVG or tiny files under 450 KB
+  // Skip SVG or files already <= 450 KB that do not exceed maxDim
   if (file.type === 'image/svg+xml' || (file.size <= 450 * 1024 && /\.(jpe?g|png|webp)$/i.test(file.name))) {
     return file;
   }
@@ -63,7 +63,7 @@ export async function uploadFileToMediaStorage(
     } catch {
       return {
         ok: false,
-        error: `Upload error (HTTP ${res.status}). Check image size (< 4 MB) and Cloudinary settings.`,
+        error: `Upload error (HTTP ${res.status}). Check file size (< 6 MB) and Cloudinary settings.`,
       };
     }
 

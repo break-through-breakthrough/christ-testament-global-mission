@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Download, Printer, Trash2, Upload } from 'lucide-react';
+import { Download, Printer, Trash2, Upload, CheckCircle2, AlertCircle } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
-import { isFinanceOfficer, canRectifyExisting } from '@/lib/permissions';
+import { isFinanceOfficer, canRectifyExisting, hasPermission } from '@/lib/permissions';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { exportFinancialExcel, exportFinancialReportPdf } from '@/lib/reports';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import type { FinancialCollection, FinancialExpenditure, MpesaConfig } from '@/lib/types';
@@ -17,7 +18,9 @@ export function StudioFinanceMpesaImpact({
   onSaved: (msg: string) => void;
 }) {
   const { organization, projects, events, impactSummary, user, refresh } = usePortal();
-  const canFinance = isFinanceOfficer(user?.role);
+  const canFinance = isFinanceOfficer(user);
+  const canMpesa = hasPermission(user, 'mpesa.manage');
+  const canFinancialRecords = hasPermission(user, 'finance.manage');
   const canRectify = canRectifyExisting(user);
 
   const reportError = async (res: Response, fallback: string) => {
@@ -64,18 +67,33 @@ export function StudioFinanceMpesaImpact({
   });
 
   const [mpesaCfg, setMpesaCfg] = useState<MpesaConfig>(organization.mpesa_config);
+  const [darajaDiag, setDarajaDiag] = useState<{
+    configured: boolean;
+    environment: string;
+    callbackUrl: string;
+    missingKeys: string[];
+    oauthReachable?: boolean;
+    oauthMessage?: string;
+  } | null>(null);
 
-  const [impForm, setImpForm] = useState({
+  const emptyImpact = {
     event_id: '',
-    record_type: 'salvation' as 'salvation' | 'baptism',
+    record_type: 'salvation' as 'salvation' | 'baptism' | 'outreach' | 'welfare' | 'testimony',
+    title: '',
+    description: '',
+    category: 'Outreach & Salvation',
+    photos: [] as string[],
     record_date: new Date().toISOString().slice(0, 10),
     location: '',
     count: 1,
     minister_responsible: '',
     follow_up_progress: '',
     private_notes: '',
-    approved_for_aggregate: true,
-  });
+    visibility: 'published' as 'published' | 'leaders_only' | 'unpublished',
+  };
+  const [impForm, setImpForm] = useState(emptyImpact);
+  const [editingImpactId, setEditingImpactId] = useState<string | null>(null);
+  const [uploadingImpactPhoto, setUploadingImpactPhoto] = useState(false);
 
   const loadFinance = async () => {
     if (!canFinance) return;
@@ -96,16 +114,31 @@ export function StudioFinanceMpesaImpact({
     if (canFinance && (section === 'finance' || section === 'mpesa' || section === 'reports')) {
       loadFinance();
     }
-  }, [section, canFinance]);
+    if (section === 'mpesa' && canMpesa) {
+      fetch('/api/mpesa/verify?diagnostics=1', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.diagnostics) setDarajaDiag(d.diagnostics);
+        })
+        .catch(() => {});
+    }
+  }, [section, canFinance, canMpesa]);
 
   const totalCollected = collections.reduce((s, c) => s + Number(c.amount_kes || 0), 0);
   const totalSpent = expenditures.reduce((s, e) => s + Number(e.amount_kes || 0), 0);
   const balance = totalCollected - totalSpent;
 
-  if ((section === 'finance' || section === 'mpesa') && !canFinance) {
+  if (section === 'finance' && !canFinancialRecords) {
     return (
       <div className="ctgm-surface border rounded p-6 text-xs ctgm-muted">
-        Detailed financial records and M-Pesa configuration are restricted to authorized Financial Officers (Treasurer, Administrator, Super Administrator).
+        Detailed financial records are restricted to authorized Financial Officers and appointed finance leaders.
+      </div>
+    );
+  }
+  if (section === 'mpesa' && !canMpesa) {
+    return (
+      <div className="ctgm-surface border rounded p-6 text-xs ctgm-muted">
+        M-Pesa settings and transaction verification are restricted to authorized M-Pesa Managers, Treasurers, and Managers.
       </div>
     );
   }
@@ -288,6 +321,52 @@ export function StudioFinanceMpesaImpact({
   if (section === 'mpesa') {
     return (
       <div className="space-y-6">
+        {darajaDiag && (
+          <div className="ctgm-surface border rounded p-5 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold flex items-center gap-2">
+                {darajaDiag.configured ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-amber-700" />
+                )}
+                Safaricom Daraja STK Push Status ({darajaDiag.environment.toUpperCase()})
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await fetch('/api/mpesa/verify?diagnostics=1&testOauth=1', { cache: 'no-store' });
+                  const d = await res.json().catch(() => ({}));
+                  if (d.diagnostics) setDarajaDiag(d.diagnostics);
+                }}
+                className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
+              >
+                Test Daraja OAuth Connection
+              </button>
+            </div>
+            <div className="ctgm-muted">
+              Callback URL: <code className="font-mono-data">{darajaDiag.callbackUrl}</code>
+            </div>
+            {!darajaDiag.configured ? (
+              <div className="p-3 rounded border border-amber-300 bg-amber-50 text-amber-900 space-y-1">
+                <div>
+                  <strong>Missing Server Env Vars:</strong> {darajaDiag.missingKeys.join(', ')}
+                </div>
+                <div>
+                  Add these in Vercel Project Settings &rarr; Environment Variables (or <code>.env.local</code>) and
+                  redeploy. Visitors can always use your configured Official Buy Goods Till / Paybill details in the
+                  meantime.
+                </div>
+              </div>
+            ) : (
+              <div className="text-emerald-800">
+                All 5 Daraja environment variables are configured on the server.
+                {darajaDiag.oauthMessage ? ` OAuth check: ${darajaDiag.oauthMessage}` : ''}
+              </div>
+            )}
+          </div>
+        )}
+
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -389,81 +468,263 @@ export function StudioFinanceMpesaImpact({
   }
 
   if (section === 'impact') {
+    const uploadImpactPhoto = async (files: FileList | null) => {
+      if (!files || files.length === 0) return;
+      setUploadingImpactPhoto(true);
+      try {
+        for (const f of Array.from(files)) {
+          const res = await uploadFileToMediaStorage(f, 'media-gallery');
+          if (res.ok) {
+            setImpForm((prev) => ({ ...prev, photos: [...prev.photos, res.url] }));
+          } else {
+            onSaved(`Error: ${res.error}`);
+            return;
+          }
+        }
+        onSaved('Impact photograph(s) uploaded and compressed with Cloudinary.');
+      } finally {
+        setUploadingImpactPhoto(false);
+      }
+    };
+
     return (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            const method = editingImpactId ? 'PATCH' : 'POST';
             const res = await fetch('/api/admin/resource', {
-              method: 'POST',
+              method,
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 table: 'ministry_impact',
-                payload: { ...impForm, event_id: impForm.event_id || null, count: Number(impForm.count) },
+                id: editingImpactId,
+                payload: {
+                  event_id: impForm.event_id || null,
+                  record_type: impForm.record_type,
+                  title: impForm.title || null,
+                  description: impForm.description || null,
+                  category: impForm.category || 'Outreach & Salvation',
+                  photos: impForm.photos,
+                  record_date: impForm.record_date,
+                  location: impForm.location,
+                  count: Number(impForm.count),
+                  minister_responsible: impForm.minister_responsible || null,
+                  follow_up_progress: impForm.follow_up_progress || null,
+                  private_notes: impForm.private_notes || null,
+                  visibility: impForm.visibility,
+                  approved_for_aggregate: impForm.visibility === 'published',
+                },
               }),
             });
             if (res.ok) {
-              setImpForm({ ...impForm, location: '', follow_up_progress: '', private_notes: '' });
+              setImpForm(emptyImpact);
+              setEditingImpactId(null);
               await refresh();
-              onSaved('Impact record saved.');
+              onSaved(editingImpactId ? 'Impact record updated.' : 'Impact record saved.');
             } else {
               await reportError(res, 'Could not save impact record.');
             }
           }}
-          className="ctgm-surface border rounded p-6 space-y-3"
+          className="ctgm-surface border rounded p-6 space-y-3 h-fit"
         >
-          <h2 className="font-serif-editorial text-2xl font-semibold">Record Souls Saved & Baptisms</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-serif-editorial text-2xl font-semibold">
+              {editingImpactId ? 'Edit Ministry Impact Record' : 'Record Ministry Impact, Souls & Baptisms'}
+            </h2>
+            {editingImpactId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingImpactId(null);
+                  setImpForm(emptyImpact);
+                }}
+                className="underline cursor-pointer"
+              >
+                Cancel Edit
+              </button>
+            )}
+          </div>
+
+          <input
+            type="text"
+            placeholder="Record Title (e.g. Bungoma Town Crusade Harvest)"
+            value={impForm.title}
+            onChange={(e) => setImpForm({ ...impForm, title: e.target.value })}
+            className="w-full px-3 py-2 rounded border ctgm-surface"
+          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <select value={impForm.record_type} onChange={(e) => setImpForm({ ...impForm, record_type: e.target.value as 'salvation' | 'baptism' })} className="px-3 py-2 rounded border ctgm-surface">
+            <select
+              value={impForm.record_type}
+              onChange={(e) =>
+                setImpForm({
+                  ...impForm,
+                  record_type: e.target.value as 'salvation' | 'baptism' | 'outreach' | 'welfare' | 'testimony',
+                })
+              }
+              className="px-3 py-2 rounded border ctgm-surface"
+            >
               <option value="salvation">Souls Saved</option>
               <option value="baptism">Water Baptisms</option>
+              <option value="outreach">Evangelism Outreach</option>
+              <option value="welfare">Love &amp; Care / Humanitarian</option>
+              <option value="testimony">Ministry Testimony</option>
             </select>
+            <input
+              type="text"
+              placeholder="Category (e.g. Missions / School Ministry)"
+              value={impForm.category}
+              onChange={(e) => setImpForm({ ...impForm, category: e.target.value })}
+              className="px-3 py-2 rounded border ctgm-surface"
+            />
             <input type="date" required value={impForm.record_date} onChange={(e) => setImpForm({ ...impForm, record_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
-            <input type="text" required placeholder="Evangelism / Baptism Location" value={impForm.location} onChange={(e) => setImpForm({ ...impForm, location: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-            <input type="number" min={1} required placeholder="Count" value={impForm.count} onChange={(e) => setImpForm({ ...impForm, count: Number(e.target.value) })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+            <input type="text" required placeholder="Location" value={impForm.location} onChange={(e) => setImpForm({ ...impForm, location: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+            <input type="number" min={0} required placeholder="Count (e.g. souls saved)" value={impForm.count} onChange={(e) => setImpForm({ ...impForm, count: Number(e.target.value) })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
             <input type="text" placeholder="Minister Responsible" value={impForm.minister_responsible} onChange={(e) => setImpForm({ ...impForm, minister_responsible: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
             <select value={impForm.event_id} onChange={(e) => setImpForm({ ...impForm, event_id: e.target.value })} className="px-3 py-2 rounded border ctgm-surface">
               <option value="">Link to Event (Optional)</option>
               {events.map((ev) => <option key={ev.id} value={ev.id}>{ev.title}</option>)}
             </select>
+            <select
+              value={impForm.visibility}
+              onChange={(e) =>
+                setImpForm({
+                  ...impForm,
+                  visibility: e.target.value as 'published' | 'leaders_only' | 'unpublished',
+                })
+              }
+              className="px-3 py-2 rounded border ctgm-surface"
+            >
+              <option value="published">Approved for Public</option>
+              <option value="leaders_only">Leaders Only</option>
+              <option value="unpublished">Unpublished (Hidden)</option>
+            </select>
           </div>
+
+          <textarea
+            rows={2}
+            placeholder="Impact description & ministry summary..."
+            value={impForm.description}
+            onChange={(e) => setImpForm({ ...impForm, description: e.target.value })}
+            className="w-full px-3 py-2 rounded border ctgm-surface"
+          />
           <input type="text" placeholder="Follow-up Progress" value={impForm.follow_up_progress} onChange={(e) => setImpForm({ ...impForm, follow_up_progress: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
           <textarea rows={2} placeholder="Private pastoral notes (never shown publicly)" value={impForm.private_notes} onChange={(e) => setImpForm({ ...impForm, private_notes: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={impForm.approved_for_aggregate} onChange={(e) => setImpForm({ ...impForm, approved_for_aggregate: e.target.checked })} />
-            Include in approved public aggregate statistics
-          </label>
-          <button type="submit" className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">Save Impact Record</button>
+
+          <div className="space-y-2">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              {uploadingImpactPhoto ? 'Uploading...' : `Upload Supporting Photos (${impForm.photos.length})`}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                onChange={(e) => {
+                  const files = e.target.files;
+                  uploadImpactPhoto(files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
+            {impForm.photos.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {impForm.photos.map((url, idx) => (
+                  <div key={idx} className="relative">
+                    <img
+                      src={optimizeCloudinaryUrl(url, { width: 200 })}
+                      alt="Impact support"
+                      className="w-16 h-16 object-cover rounded border"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setImpForm((prev) => ({
+                          ...prev,
+                          photos: prev.photos.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      &times;
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button type="submit" disabled={uploadingImpactPhoto} className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
+            {editingImpactId ? 'Save Impact Changes' : 'Save Impact Record'}
+          </button>
         </form>
 
         <div className="ctgm-surface border rounded p-6 space-y-3">
           <h3 className="font-serif-editorial text-xl font-semibold">Impact Records ({impactSummary.records.length})</h3>
-          <div className="divide-y max-h-80 overflow-y-auto" style={{ borderColor: 'var(--ctgm-border)' }}>
-            {impactSummary.records.map((rec) => (
-              <div key={rec.id} className="py-2.5 flex justify-between items-center">
-                <div>
-                  <div className="font-semibold capitalize">{rec.record_type}: {rec.count} — {rec.location}</div>
-                  <div className="ctgm-muted font-mono-data">{rec.record_date} · {rec.minister_responsible || '—'}</div>
+          <div className="divide-y max-h-[34rem] overflow-y-auto" style={{ borderColor: 'var(--ctgm-border)' }}>
+            {impactSummary.records.map((rec) => {
+              const vis = rec.visibility || (rec.approved_for_aggregate ? 'published' : 'leaders_only');
+              return (
+                <div key={rec.id} className="py-3 flex justify-between items-start gap-2">
+                  <div className="space-y-1">
+                    <div className="font-semibold">
+                      {rec.title || `${rec.record_type}: ${rec.count} — ${rec.location}`}{' '}
+                      <span className="ml-1 px-1.5 py-0.5 rounded border text-[10px]">
+                        {vis === 'published' ? 'Approved for Public' : vis === 'leaders_only' ? 'Leaders Only' : 'Unpublished'}
+                      </span>
+                    </div>
+                    <div className="ctgm-muted font-mono-data">
+                      {rec.record_date} · {rec.location} · Count: {rec.count} · Photos: {(rec.photos || []).length}
+                    </div>
+                    {rec.description && <p className="ctgm-muted line-clamp-2">{rec.description}</p>}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingImpactId(rec.id);
+                        setImpForm({
+                          event_id: rec.event_id || '',
+                          record_type: rec.record_type,
+                          title: rec.title || '',
+                          description: rec.description || '',
+                          category: rec.category || 'Outreach & Salvation',
+                          photos: Array.isArray(rec.photos) ? rec.photos : [],
+                          record_date: rec.record_date,
+                          location: rec.location,
+                          count: Number(rec.count || 0),
+                          minister_responsible: rec.minister_responsible || '',
+                          follow_up_progress: rec.follow_up_progress || '',
+                          private_notes: rec.private_notes || '',
+                          visibility: vis,
+                        });
+                      }}
+                      className="underline font-semibold cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    {(hasPermission(user, 'impact.manage') || canRectify) && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await fetch(`/api/admin/resource?table=ministry_impact&id=${rec.id}`, { method: 'DELETE' });
+                          if (res.ok) {
+                            await refresh();
+                            onSaved('Impact record removed.');
+                          } else {
+                            await reportError(res, 'Could not remove impact record.');
+                          }
+                        }}
+                        className="text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {canRectify && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await fetch(`/api/admin/resource?table=ministry_impact&id=${rec.id}`, { method: 'DELETE' });
-                      if (res.ok) {
-                        await refresh();
-                        onSaved('Impact record removed.');
-                      } else {
-                        await reportError(res, 'Could not remove impact record.');
-                      }
-                    }}
-                    className="text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

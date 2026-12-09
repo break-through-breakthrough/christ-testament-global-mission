@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
-import { SESSION_COOKIE, getSessionUserProfile, signSessionToken, writeAuditLog } from '@/lib/auth-server';
+import { QUICK_PIN_COOKIE, SESSION_COOKIE, getSessionUserProfile, signSessionToken, writeAuditLog } from '@/lib/auth-server';
 
 async function verifyWithNeonAuth(email: string, password: string): Promise<{ name?: string; id?: string } | null> {
   const baseUrl = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/+$/, '');
@@ -134,7 +134,8 @@ export async function POST(request: Request) {
       targetId: user.id,
     });
 
-    const response = NextResponse.json({ ok: true });
+    const response = NextResponse.json({ ok: true, role: user.role });
+    response.cookies.delete(QUICK_PIN_COOKIE);
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',

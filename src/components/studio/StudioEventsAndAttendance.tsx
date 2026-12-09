@@ -6,6 +6,7 @@ import { usePortal } from '@/components/PortalContext';
 import { hasPermission, canRectifyExisting } from '@/lib/permissions';
 import { getNairobiToday } from '@/lib/daily-cycle';
 import { exportAttendanceExcel, exportAttendancePdf } from '@/lib/reports';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import type { AttendanceRecord, EventItem } from '@/lib/types';
 
@@ -22,7 +23,7 @@ export function StudioEventsAttendanceScriptures({
   const [seeding, setSeeding] = useState(false);
 
   // Scriptures state
-  const [scForm, setScForm] = useState({
+  const emptyScripture = {
     bible_book: '',
     chapter_verse: '',
     scripture_text: '',
@@ -30,7 +31,14 @@ export function StudioEventsAttendanceScriptures({
     copyright_notice: '',
     scripture_date: new Date().toISOString().slice(0, 10),
     reflection: '',
-  });
+    prayer_title: '',
+    prayer_points_text: '',
+    prayer_text: '',
+    contributor_name: '',
+    visibility: 'published' as 'published' | 'leaders_only' | 'unpublished',
+  };
+  const [scForm, setScForm] = useState(emptyScripture);
+  const [editingScriptureId, setEditingScriptureId] = useState<string | null>(null);
 
   // Events & Poster Upload state
   const emptyEvent = {
@@ -177,15 +185,39 @@ export function StudioEventsAttendanceScriptures({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            const prayer_points = scForm.prayer_points_text
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean);
+            const payload = {
+              bible_book: scForm.bible_book,
+              chapter_verse: scForm.chapter_verse,
+              scripture_text: scForm.scripture_text,
+              translation: scForm.translation,
+              copyright_notice: scForm.copyright_notice,
+              scripture_date: scForm.scripture_date,
+              reflection: scForm.reflection,
+              prayer_title: scForm.prayer_title || null,
+              prayer_points,
+              prayer_text: scForm.prayer_text || null,
+              contributor_name: scForm.contributor_name || null,
+              visibility: scForm.visibility,
+              is_scheduled: true,
+            };
             const res = await fetch('/api/admin/resource', {
-              method: 'POST',
+              method: editingScriptureId ? 'PATCH' : 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ table: 'scriptures', payload: { ...scForm, is_scheduled: true } }),
+              body: JSON.stringify({
+                table: 'scriptures',
+                id: editingScriptureId,
+                payload,
+              }),
             });
             if (res.ok) {
-              setScForm({ ...scForm, bible_book: '', chapter_verse: '', scripture_text: '', reflection: '' });
+              setScForm(emptyScripture);
+              setEditingScriptureId(null);
               await refresh();
-              onSaved('Daily scripture published/scheduled.');
+              onSaved(editingScriptureId ? 'Daily scripture & prayer updated.' : 'Daily scripture & prayer saved.');
             } else {
               const d = await res.json().catch(() => ({}));
               onSaved(`Error: ${d.error || 'Could not save scripture.'}`);
@@ -193,48 +225,107 @@ export function StudioEventsAttendanceScriptures({
           }}
           className="ctgm-surface border rounded p-6 space-y-3 text-xs h-fit"
         >
-          <h2 className="font-serif-editorial text-2xl font-semibold">Publish or Schedule Daily Scripture</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-serif-editorial text-2xl font-semibold">
+              {editingScriptureId ? 'Edit Daily Scripture & Prayer' : 'Publish or Schedule Scripture & Prayer'}
+            </h2>
+            {editingScriptureId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingScriptureId(null);
+                  setScForm(emptyScripture);
+                }}
+                className="underline cursor-pointer"
+              >
+                Cancel Edit
+              </button>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <input type="text" required placeholder="Bible Book (e.g. Matthew)" value={scForm.bible_book} onChange={(e) => setScForm({ ...scForm, bible_book: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
             <input type="text" required placeholder="Chapter & Verse (28:19-20)" value={scForm.chapter_verse} onChange={(e) => setScForm({ ...scForm, chapter_verse: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
             <input type="text" required placeholder="Translation (KJV, NIV...)" value={scForm.translation} onChange={(e) => setScForm({ ...scForm, translation: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
           </div>
-          <input type="date" required value={scForm.scripture_date} onChange={(e) => setScForm({ ...scForm, scripture_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
-          <textarea rows={3} required placeholder="Scripture verse text..." value={scForm.scripture_text} onChange={(e) => setScForm({ ...scForm, scripture_text: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <textarea rows={2} placeholder="Optional reflection..." value={scForm.reflection} onChange={(e) => setScForm({ ...scForm, reflection: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input type="date" required value={scForm.scripture_date} onChange={(e) => setScForm({ ...scForm, scripture_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+            <select value={scForm.visibility} onChange={(e) => setScForm({ ...scForm, visibility: e.target.value as 'published' | 'leaders_only' | 'unpublished' })} className="px-3 py-2 rounded border ctgm-surface">
+              <option value="published">Published (Home &amp; Scriptures Page)</option>
+              <option value="leaders_only">Leaders Only</option>
+              <option value="unpublished">Unpublished (Hidden)</option>
+            </select>
+          </div>
+          <textarea rows={3} required placeholder="Bible verse text..." value={scForm.scripture_text} onChange={(e) => setScForm({ ...scForm, scripture_text: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <textarea rows={2} placeholder="Daily devotional reflection..." value={scForm.reflection} onChange={(e) => setScForm({ ...scForm, reflection: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          <div className="border-t pt-3 space-y-2.5" style={{ borderColor: 'var(--ctgm-border)' }}>
+            <div className="text-[11px] font-semibold uppercase tracking-wider ctgm-muted">Accompanying Daily Prayer</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input type="text" placeholder="Prayer Title (e.g. Prayer for Strength & Evangelism)" value={scForm.prayer_title} onChange={(e) => setScForm({ ...scForm, prayer_title: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+              <input type="text" placeholder="Contributor / Author (Optional)" value={scForm.contributor_name} onChange={(e) => setScForm({ ...scForm, contributor_name: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+            </div>
+            <textarea rows={2} placeholder="Prayer points (one per line)..." value={scForm.prayer_points_text} onChange={(e) => setScForm({ ...scForm, prayer_points_text: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <textarea rows={3} placeholder="Full daily prayer text..." value={scForm.prayer_text} onChange={(e) => setScForm({ ...scForm, prayer_text: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          </div>
           <input type="text" placeholder="Translation copyright attribution (if applicable)" value={scForm.copyright_notice} onChange={(e) => setScForm({ ...scForm, copyright_notice: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
           <button type="submit" className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
-            Save Scripture
+            {editingScriptureId ? 'Save Scripture & Prayer Changes' : 'Save Scripture & Prayer'}
           </button>
         </form>
 
         <div className="ctgm-surface border rounded p-6 space-y-3">
-          <h3 className="font-serif-editorial text-xl font-semibold">Scheduled Scriptures ({scriptures.length})</h3>
+          <h3 className="font-serif-editorial text-xl font-semibold">Scheduled Scriptures &amp; Prayers ({scriptures.length})</h3>
           <div className="space-y-2 max-h-96 overflow-y-auto text-xs">
             {scriptures.map((s) => (
               <div key={s.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-3">
-                <div>
+                <div className="min-w-0">
                   <div className="font-semibold">{s.bible_book} {s.chapter_verse} ({s.translation})</div>
-                  <div className="font-mono-data ctgm-muted">{s.scripture_date}</div>
+                  <div className="font-mono-data ctgm-muted">
+                    {s.scripture_date} · {s.visibility || 'published'} {s.prayer_title ? `· Prayer: ${s.prayer_title}` : ''}
+                  </div>
                 </div>
-                {canRectify && (
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={async () => {
-                      const res = await fetch(`/api/admin/resource?table=scriptures&id=${s.id}`, { method: 'DELETE' });
-                      if (res.ok) {
-                        await refresh();
-                        onSaved('Scripture removed.');
-                      } else {
-                        const d = await res.json().catch(() => ({}));
-                        onSaved(`Error: ${d.error || 'Could not remove scripture.'}`);
-                      }
+                    onClick={() => {
+                      setEditingScriptureId(s.id);
+                      setScForm({
+                        bible_book: s.bible_book,
+                        chapter_verse: s.chapter_verse,
+                        scripture_text: s.scripture_text,
+                        translation: s.translation || 'KJV',
+                        copyright_notice: s.copyright_notice || '',
+                        scripture_date: s.scripture_date,
+                        reflection: s.reflection || '',
+                        prayer_title: s.prayer_title || '',
+                        prayer_points_text: Array.isArray(s.prayer_points) ? s.prayer_points.join('\n') : '',
+                        prayer_text: s.prayer_text || '',
+                        contributor_name: s.contributor_name || '',
+                        visibility: (s.visibility || 'published') as 'published' | 'leaders_only' | 'unpublished',
+                      });
                     }}
-                    className="text-red-600 cursor-pointer"
+                    className="underline font-semibold cursor-pointer"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    Edit
                   </button>
-                )}
+                  {canRectify && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(`/api/admin/resource?table=scriptures&id=${s.id}`, { method: 'DELETE' });
+                        if (res.ok) {
+                          await refresh();
+                          onSaved('Scripture removed.');
+                        } else {
+                          const d = await res.json().catch(() => ({}));
+                          onSaved(`Error: ${d.error || 'Could not remove scripture.'}`);
+                        }
+                      }}
+                      className="text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -331,7 +422,7 @@ export function StudioEventsAttendanceScriptures({
             {evForm.poster_url && (
               <div className="aspect-[16/9] bg-black rounded overflow-hidden border">
                 <img
-                  src={evForm.poster_url}
+                  src={optimizeCloudinaryUrl(evForm.poster_url, { width: 800 })}
                   alt="Poster preview"
                   style={{ objectPosition: evForm.poster_position }}
                   className="w-full h-full object-cover"
@@ -400,7 +491,7 @@ export function StudioEventsAttendanceScriptures({
             {events.map((ev) => (
               <div key={ev.id} className="ctgm-surface-alt border rounded p-3 flex justify-between items-center gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  {ev.poster_url && <img src={ev.poster_url} alt={ev.title} className="w-14 h-10 rounded object-cover border shrink-0" />}
+                  {ev.poster_url && <img src={optimizeCloudinaryUrl(ev.poster_url, { width: 240 })} alt={ev.title} className="w-14 h-10 rounded object-cover border shrink-0" />}
                   <div className="min-w-0">
                     <div className="font-semibold truncate">{ev.title}</div>
                     <div className="ctgm-muted font-mono-data">{ev.event_date} · {ev.status}</div>

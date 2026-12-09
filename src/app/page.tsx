@@ -8,6 +8,7 @@ import { SiteFooter } from '@/components/SiteFooter';
 import { AuthDialog } from '@/components/AuthDialog';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
+import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { getNairobiToday } from '@/lib/daily-cycle';
 import { isFinanceOfficer } from '@/lib/permissions';
 
@@ -28,7 +29,7 @@ export default function HomePage() {
   } = usePortal();
   const [authDialogMode, setAuthDialogMode] = useState<'signin' | 'register' | null>(null);
 
-  const canSeeFinance = isFinanceOfficer(user?.role);
+  const canSeeFinance = isFinanceOfficer(user);
   const today = getNairobiToday();
   const dailyScripture =
     scriptures.find((s) => s.scripture_date === today) || scriptures[0] || null;
@@ -189,6 +190,28 @@ export default function HomePage() {
                 {dailyScripture.reflection && (
                   <p className="text-sm ctgm-muted max-w-3xl">{dailyScripture.reflection}</p>
                 )}
+                {(dailyScripture.prayer_title ||
+                  dailyScripture.prayer_text ||
+                  (Array.isArray(dailyScripture.prayer_points) && dailyScripture.prayer_points.length > 0)) && (
+                  <div className="ctgm-surface-alt border rounded p-4 space-y-2 mt-3">
+                    <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
+                      {dailyScripture.prayer_title || 'Daily Prayer'}
+                    </div>
+                    {Array.isArray(dailyScripture.prayer_points) && dailyScripture.prayer_points.length > 0 && (
+                      <ul className="list-disc pl-5 space-y-1 text-xs">
+                        {dailyScripture.prayer_points.map((pt, idx) => (
+                          <li key={idx}>{pt}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {dailyScripture.prayer_text && (
+                      <p className="text-sm leading-relaxed whitespace-pre-line">{dailyScripture.prayer_text}</p>
+                    )}
+                    {dailyScripture.contributor_name && (
+                      <div className="text-[11px] ctgm-muted">— {dailyScripture.contributor_name}</div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <p className="text-sm ctgm-muted">
@@ -223,7 +246,7 @@ export default function HomePage() {
                   {ev.poster_url ? (
                     <div className="aspect-[16/9] bg-slate-100 overflow-hidden">
                       <img
-                        src={ev.poster_url}
+                        src={optimizeCloudinaryUrl(ev.poster_url, { width: 800 })}
                         alt={`${ev.title} Poster`}
                         style={{ objectPosition: ev.poster_position || 'center center' }}
                         className="w-full h-full object-cover"
@@ -373,7 +396,7 @@ export default function HomePage() {
               {photos.length > 0 ? (
                 <div className="grid grid-cols-2 gap-2">
                   {photos.map((ph) => (
-                    <img key={ph.id} src={ph.media_url} alt={ph.title} className="w-full h-28 object-cover rounded border" />
+                    <img key={ph.id} src={optimizeCloudinaryUrl(ph.media_url, { width: 640 })} alt={ph.title} className="w-full h-28 object-cover rounded border" />
                   ))}
                 </div>
               ) : (
