@@ -96,6 +96,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
   const [photoAllowDownload, setPhotoAllowDownload] = useState(true);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [uploadingProgress, setUploadingProgress] = useState('');
+  const [photoInlineMsg, setPhotoInlineMsg] = useState('');
 
   // --- DIRECT VIDEO UPLOAD & COMPRESSION ---
   const [videoFiles, setVideoFiles] = useState<File[]>([]);
@@ -153,15 +154,19 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
   // BULK PHOTO UPLOAD WITH AUTOMATIC COMPRESSION & DOWNLOAD PERMISSION CONTROL
   const handleBulkPhotoUpload = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPhotoInlineMsg('');
     if (pendingFiles.length === 0) {
+      setPhotoInlineMsg('Error: Please select one or more photos to upload.');
       onSaved('Error: Please select one or more photos to upload.');
       return;
     }
     if (uploadMode === 'new' && !newAlbumForm.title.trim()) {
+      setPhotoInlineMsg('Error: Enter an Album / Group Title before uploading.');
       onSaved('Error: Enter an Album / Group Title before uploading.');
       return;
     }
     if (uploadMode === 'existing' && !selectedTargetAlbumId) {
+      setPhotoInlineMsg('Error: Select an existing Album / Group.');
       onSaved('Error: Select an existing Album / Group.');
       return;
     }
@@ -203,7 +208,9 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
           });
         } else {
           setUploadingProgress('');
-          onSaved(`Error: Upload failed on "${file.name}" — ${res.error}`);
+          const errMsg = `Error: Upload failed on "${file.name}" — ${res.error}`;
+          setPhotoInlineMsg(errMsg);
+          onSaved(errMsg);
           return;
         }
       }
@@ -222,7 +229,10 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     setUploadingProgress('');
 
     if (!saveRes.ok) {
-      await reportError(saveRes, 'Could not save uploaded photos.');
+      const errData = await saveRes.json().catch(() => ({}));
+      const errMsg = `Error: ${errData.error || 'Could not save uploaded photos.'}`;
+      setPhotoInlineMsg(errMsg);
+      onSaved(errMsg);
       return;
     }
 
@@ -235,7 +245,9 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
       setOpenAlbumId(savedData.albumId);
     }
     await refresh();
-    onSaved(`${savedData.insertedCount} compressed photo(s) uploaded and saved cleanly.`);
+    const okMsg = `${savedData.insertedCount} compressed photo(s) uploaded and saved cleanly.`;
+    setPhotoInlineMsg(okMsg);
+    onSaved(okMsg);
   };
 
   // DIRECT CLOUDINARY VIDEO UPLOAD + AUTOMATIC TRANSCODING/COMPRESSION
@@ -775,6 +787,17 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                 {uploadingProgress || `Upload & Compress ${pendingFiles.length || ''} Photos`}
               </button>
             </div>
+            {photoInlineMsg && (
+              <div
+                className={`p-3 rounded border text-xs font-medium ${
+                  photoInlineMsg.startsWith('Error:')
+                    ? 'border-red-300 bg-red-50 text-red-800'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {photoInlineMsg}
+              </div>
+            )}
           </form>
 
           {/* Albums Listing */}

@@ -85,7 +85,8 @@ export default function StudioPage() {
 
   const notify = (msg: string) => {
     setStatusMsg(msg);
-    setTimeout(() => setStatusMsg(''), 3500);
+    const ms = msg.startsWith('Error:') ? 10000 : 4500;
+    setTimeout(() => setStatusMsg(''), ms);
   };
 
   const handleQuickPin = async (e: React.FormEvent) => {

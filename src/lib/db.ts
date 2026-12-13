@@ -518,6 +518,8 @@ export async function ensureDbSchema(): Promise<void> {
       const check = await pool.query<{ exists: boolean }>(
         `select (
           exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'is_published')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'allow_download')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'video_variants')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'is_published')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'last_login_at')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'security_settings' and column_name = 'vapid_public_key')

@@ -133,7 +133,6 @@ export function createDirectCloudinaryUploadSignature(params: {
     uploadUrl,
     folder: folderPath,
     uploadPreset: creds.uploadPreset,
-    transformation: params.resourceType === 'image' ? CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION : undefined,
   };
 }
 
@@ -174,8 +173,11 @@ export async function uploadBufferToCloudinary(params: {
   fd.append('file', blob, params.fileName);
   fd.append('folder', folderPath);
 
-  const transformation = resourceType === 'image' ? CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION : undefined;
-  const eager = resourceType === 'video' ? CLOUDINARY_VIDEO_EAGER_TRANSFORMATIONS : undefined;
+  const isSigned = Boolean(creds.apiKey && creds.apiSecret);
+  const transformation =
+    isSigned && resourceType === 'image' ? CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION : undefined;
+  const eager =
+    isSigned && resourceType === 'video' ? CLOUDINARY_VIDEO_EAGER_TRANSFORMATIONS : undefined;
   if (transformation) {
     fd.append('transformation', transformation);
   }
@@ -184,7 +186,7 @@ export async function uploadBufferToCloudinary(params: {
     fd.append('eager_async', 'true');
   }
 
-  if (creds.apiKey && creds.apiSecret) {
+  if (isSigned && creds.apiKey && creds.apiSecret) {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const signParams: Record<string, string> = {
       folder: folderPath,
