@@ -13,10 +13,11 @@ const NAV_LINKS = [
   { href: '/', label: 'Home' },
   { href: '/scriptures', label: 'Scriptures' },
   { href: '/events', label: 'Events' },
-  { href: '/ministry', label: 'Ministry & Impact' },
-  { href: '/media', label: 'Sermons & Media' },
+  { href: '/sermons', label: 'Sermons' },
+  { href: '/media', label: 'Media' },
+  { href: '/ministry', label: 'Ministry' },
   { href: '/giving', label: 'Giving' },
-  { href: '/about', label: 'About & Contact' },
+  { href: '/about', label: 'About' },
 ];
 
 export function SiteHeader() {

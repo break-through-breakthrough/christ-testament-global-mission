@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, dialog, session } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, session, ipcMain } = require('electron');
 const path = require('path');
 
 const APP_URL = 'https://christ-testament-global-mission-4li.vercel.app';
@@ -7,6 +7,7 @@ const ALLOWED_ORIGIN_HOSTS = new Set([
 ]);
 
 let mainWindow = null;
+let startupRetries = 0;
 
 function isInternalUrl(urlStr) {
   try {
@@ -71,7 +72,19 @@ function buildAppMenu(win) {
             }
           },
         },
-        { role: 'reload', label: 'Refresh Page' },
+        {
+          label: 'Refresh Page',
+          accelerator: 'F5',
+          click: () => {
+            if (!win || win.isDestroyed()) return;
+            const currentUrl = win.webContents.getURL();
+            if (currentUrl.startsWith('file://')) {
+              win.loadURL(APP_URL);
+            } else {
+              win.reload();
+            }
+          },
+        },
         { role: 'forceReload', label: 'Hard Refresh' },
         { type: 'separator' },
         {
@@ -96,13 +109,16 @@ function buildAppMenu(win) {
       submenu: [
         {
           label: 'Open in Default Web Browser',
-          click: () => shell.openExternal(win?.webContents.getURL() || APP_URL),
+          click: () => {
+            const url = win?.webContents.getURL();
+            shell.openExternal(url && !url.startsWith('file://') ? url : APP_URL);
+          },
         },
         {
           label: 'Clear Saved Cache (Keep Sign-In)',
           click: async () => {
             await session.defaultSession.clearCache();
-            if (win && !win.isDestroyed()) win.reload();
+            if (win && !win.isDestroyed()) win.loadURL(APP_URL);
           },
         },
         { type: 'separator' },
@@ -126,6 +142,7 @@ function buildAppMenu(win) {
 }
 
 function createWindow() {
+  startupRetries = 0;
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -134,7 +151,7 @@ function createWindow() {
     title: 'Christ Testament Global Mission',
     backgroundColor: '#161E2E',
     icon: path.join(__dirname, 'build', 'icon.ico'),
-    show: false,
+    show: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -144,10 +161,6 @@ function createWindow() {
   });
 
   buildAppMenu(mainWindow);
-
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isInternalUrl(url)) {
@@ -164,16 +177,58 @@ function createWindow() {
     }
   });
 
-  mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL) => {
-    // Ignore aborted navigations (e.g. user clicked another link mid-load)
-    if (errorCode === -3) return;
-    if (validatedURL && !validatedURL.startsWith('file://')) {
-      mainWindow.loadFile(path.join(__dirname, 'offline.html'));
+  mainWindow.webContents.on('did-finish-load', () => {
+    const url = mainWindow?.webContents.getURL() || '';
+    if (!url.startsWith('file://')) {
+      startupRetries = 0;
     }
   });
 
+  mainWindow.webContents.on(
+    'did-fail-load',
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      // Only handle failures on the top-level main frame, never subframes/iframes/prefetches
+      if (!isMainFrame) return;
+      // Ignore user-aborted or cancelled navigations
+      if (errorCode === -3) return;
+      if (!validatedURL || validatedURL.startsWith('file://')) return;
+
+      // Retry automatically up to 2 times for transient cold-start DNS/network hiccups
+      if (startupRetries < 2) {
+        startupRetries += 1;
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.loadURL(validatedURL);
+          }
+        }, 1200);
+        return;
+      }
+
+      mainWindow.loadFile(path.join(__dirname, 'offline.html'), {
+        query: {
+          code: String(errorCode),
+          reason: String(errorDescription || 'Unable to reach portal'),
+          url: validatedURL,
+        },
+      });
+    }
+  );
+
   mainWindow.loadURL(APP_URL);
 }
+
+ipcMain.on('ctgm:retry', (_event, targetUrl) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    startupRetries = 0;
+    mainWindow.loadURL(
+      typeof targetUrl === 'string' && targetUrl.startsWith('https://') ? targetUrl : APP_URL
+    );
+  }
+});
+
+ipcMain.on('ctgm:open-browser', () => {
+  shell.openExternal(APP_URL);
+});
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

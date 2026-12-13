@@ -301,6 +301,16 @@ export interface MediaAlbumItem {
   is_published: boolean;
 }
 
+export type MediaVisibilityStatus = 'published' | 'members_only' | 'leaders_only' | 'unpublished';
+
+export interface MediaVideoVariants {
+  '360p'?: string;
+  '480p'?: string;
+  '720p'?: string;
+  '1080p'?: string;
+  compressed?: string;
+}
+
 export interface MediaGalleryItem {
   id: string;
   album_id?: string | null;
@@ -308,10 +318,22 @@ export interface MediaGalleryItem {
   category: string;
   media_type: 'image' | 'video';
   media_url: string;
+  thumbnail_url?: string | null;
+  cloudinary_public_id?: string | null;
   platform?: string | null;
   caption?: string | null;
   media_date: string;
   is_published: boolean;
+  allow_download?: boolean;
+  visibility?: MediaVisibilityStatus;
+  processing_status?: 'uploading' | 'processing' | 'ready' | 'failed';
+  compression_summary?: string | null;
+  duration_seconds?: number | null;
+  width?: number | null;
+  height?: number | null;
+  file_bytes?: number | null;
+  format?: string | null;
+  video_variants?: MediaVideoVariants | null;
 }
 
 export interface LeadershipMinuteItem {

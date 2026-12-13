@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Christ Testament Global Mission — Offline</title>
+  <title>Christ Testament Global Mission — Connection Notice</title>
   <style>
     body {
       margin: 0;
@@ -17,7 +17,7 @@
       padding: 24px;
     }
     .card {
-      max-width: 460px;
+      max-width: 480px;
       background: #1F293D;
       border: 1px solid rgba(198, 164, 100, 0.35);
       border-radius: 10px;
@@ -42,19 +42,43 @@
       color: #CBD5E1;
       font-size: 14px;
       line-height: 1.6;
-      margin: 0 0 24px;
+      margin: 0 0 16px;
+    }
+    .diag {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: #94A3B8;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-bottom: 22px;
+      word-break: break-word;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
     }
     button {
-      background: #C6A464;
-      color: #161E2E;
       border: none;
       border-radius: 6px;
-      padding: 12px 24px;
+      padding: 12px 20px;
       font-weight: 700;
-      font-size: 13px;
+      font-size: 12px;
       text-transform: uppercase;
       letter-spacing: 0.08em;
       cursor: pointer;
+    }
+    .btn-primary {
+      background: #C6A464;
+      color: #161E2E;
+    }
+    .btn-secondary {
+      background: transparent;
+      color: #E2E8F0;
+      border: 1px solid rgba(226, 232, 240, 0.3);
     }
     button:hover { opacity: 0.92; }
   </style>
@@ -67,9 +91,40 @@
       The CTGM desktop software could not reach the mission portal right now.
       Please check your Wi-Fi or internet connection and try again.
     </p>
-    <button onclick="window.location.href='https://christ-testament-global-mission-4li.vercel.app'">
-      Retry Connection
-    </button>
+    <div id="diag" class="diag" style="display: none;"></div>
+    <div class="actions">
+      <button class="btn-primary" onclick="retry()">Retry Connection</button>
+      <button class="btn-secondary" onclick="openBrowser()">Open in Browser</button>
+    </div>
   </div>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const reason = params.get('reason');
+    const failedUrl = params.get('url');
+    if (reason || code) {
+      const box = document.getElementById('diag');
+      box.style.display = 'block';
+      box.textContent = 'Diagnostic: ' + (reason || 'Connection error') + (code ? ' (code ' + code + ')' : '');
+    }
+
+    function retry() {
+      if (window.ctgmDesktop && window.ctgmDesktop.retryConnection) {
+        window.ctgmDesktop.retryConnection(failedUrl);
+      } else {
+        window.location.href = failedUrl || 'https://christ-testament-global-mission-4li.vercel.app';
+      }
+    }
+
+    function openBrowser() {
+      if (window.ctgmDesktop && window.ctgmDesktop.openInBrowser) {
+        window.ctgmDesktop.openInBrowser();
+      }
+    }
+
+    window.addEventListener('online', function () {
+      retry();
+    });
+  </script>
 </body>
 </html>

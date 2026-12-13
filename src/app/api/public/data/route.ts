@@ -245,11 +245,13 @@ export async function GET() {
             mediaRows as Array<{
               media_type?: string;
               is_published?: boolean;
+              visibility?: string;
               album_id?: string | null;
             } & Record<string, unknown>>
           ).filter((m) => {
-            if (m.media_type === 'video') return true;
-            if (m.is_published !== true) return false;
+            const vis = m.visibility || (m.is_published ? 'published' : 'unpublished');
+            if (vis === 'unpublished' || vis === 'leaders_only' || m.is_published !== true) return false;
+            if (vis === 'members_only' && !profile) return false;
             if (m.album_id && !publishedAlbumIds.has(m.album_id)) return false;
             return true;
           })

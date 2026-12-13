@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getActorUuid, requirePermission, writeAuditLog } from '@/lib/auth-server';
+import {
+  buildVideoVariantsForMetadata,
+  getCloudinaryVideoThumbnailUrl,
+} from '@/lib/cloudinary-url';
 import { canRectifyExisting } from '@/lib/permissions';
 import { sendMinistryNotification } from '@/lib/push';
 
@@ -131,10 +135,22 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'category',
     'media_type',
     'media_url',
+    'thumbnail_url',
+    'cloudinary_public_id',
     'platform',
     'caption',
     'media_date',
     'is_published',
+    'allow_download',
+    'visibility',
+    'processing_status',
+    'compression_summary',
+    'duration_seconds',
+    'width',
+    'height',
+    'file_bytes',
+    'format',
+    'video_variants',
     'created_by',
   ]),
   updates: new Set(['title', 'category', 'body', 'status', 'publish_at', 'author_name', 'created_by']),
@@ -174,6 +190,7 @@ const JSONB_COLUMNS = new Set([
   'photos',
   'videos',
   'progress_reports',
+  'video_variants',
 ]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -221,6 +238,32 @@ export async function POST(request: Request) {
     }
     if (table === 'ministry_impact' && dataObj.visibility !== undefined && dataObj.approved_for_aggregate === undefined) {
       dataObj.approved_for_aggregate = dataObj.visibility === 'published';
+    }
+    if (table === 'media_gallery') {
+      if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
+        dataObj.is_published = dataObj.visibility === 'published' || dataObj.visibility === 'members_only';
+      } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
+        dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
+      }
+    }
+    if (table === 'media_gallery') {
+      if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
+        dataObj.is_published = dataObj.visibility === 'published' || dataObj.visibility === 'members_only';
+      } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
+        dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
+      }
+      if (dataObj.media_type === 'video' && typeof dataObj.media_url === 'string') {
+        if (!dataObj.thumbnail_url) {
+          const thumb = getCloudinaryVideoThumbnailUrl(dataObj.media_url);
+          if (thumb) dataObj.thumbnail_url = thumb;
+        }
+        if (!dataObj.video_variants) {
+          dataObj.video_variants = buildVideoVariantsForMetadata(
+            dataObj.media_url,
+            typeof dataObj.height === 'number' ? dataObj.height : undefined
+          );
+        }
+      }
     }
 
     const cols: string[] = [];
@@ -351,6 +394,32 @@ export async function PATCH(request: Request) {
       table === 'organization_settings' ? { ...payload, updated_at: new Date().toISOString() } : { ...payload };
     if (table === 'ministry_impact' && dataObj.visibility !== undefined && dataObj.approved_for_aggregate === undefined) {
       dataObj.approved_for_aggregate = dataObj.visibility === 'published';
+    }
+    if (table === 'media_gallery') {
+      if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
+        dataObj.is_published = dataObj.visibility === 'published' || dataObj.visibility === 'members_only';
+      } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
+        dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
+      }
+    }
+    if (table === 'media_gallery') {
+      if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
+        dataObj.is_published = dataObj.visibility === 'published' || dataObj.visibility === 'members_only';
+      } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
+        dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
+      }
+      if (dataObj.media_type === 'video' && typeof dataObj.media_url === 'string') {
+        if (!dataObj.thumbnail_url) {
+          const thumb = getCloudinaryVideoThumbnailUrl(dataObj.media_url);
+          if (thumb) dataObj.thumbnail_url = thumb;
+        }
+        if (!dataObj.video_variants) {
+          dataObj.video_variants = buildVideoVariantsForMetadata(
+            dataObj.media_url,
+            typeof dataObj.height === 'number' ? dataObj.height : undefined
+          );
+        }
+      }
     }
 
     // Fallback items (e.g. "bl-3", "auto-sc-...", "brochure-sc-...") aren't UUIDs yet: insert them into Neon cleanly

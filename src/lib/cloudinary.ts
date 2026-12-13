@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 
-interface CloudinaryCredentials {
+export interface CloudinaryCredentials {
   cloudName: string;
   apiKey?: string;
   apiSecret?: string;
@@ -10,6 +10,15 @@ interface CloudinaryCredentials {
 // Incoming upload compression & dimension limit for all uploaded images:
 // quality: "auto", width: 2000, height: 2000, crop: "limit" (retains aspect ratio, never upscales smaller images).
 export const CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION = 'c_limit,h_2000,q_auto,w_2000';
+
+// Background eager video transcoding presets for H.264/AAC MP4 + thumbnail generation without upscaling
+export const CLOUDINARY_VIDEO_EAGER_TRANSFORMATIONS = [
+  'c_limit,h_1080,q_auto:good,vc_h264,ac_aac,f_mp4',
+  'c_limit,h_720,q_auto:good,vc_h264,ac_aac,f_mp4',
+  'c_limit,h_480,q_auto:good,vc_h264,ac_aac,f_mp4',
+  'c_limit,h_360,q_auto:eco,vc_h264,ac_aac,f_mp4',
+  'c_fill,w_960,h_540,so_auto,q_auto,f_jpg',
+].join('|');
 
 export function getCloudinaryCredentials(): CloudinaryCredentials | null {
   const url = process.env.CLOUDINARY_URL?.trim();
@@ -53,12 +62,96 @@ export function isCloudinaryConfigured(): boolean {
   return getCloudinaryCredentials() !== null;
 }
 
+export function signCloudinaryParams(
+  signParams: Record<string, string>,
+  apiSecret: string
+): string {
+  const toSign =
+    Object.keys(signParams)
+      .filter((k) => signParams[k] !== undefined && signParams[k] !== '')
+      .sort()
+      .map((k) => `${k}=${signParams[k]}`)
+      .join('&') + apiSecret;
+  return crypto.createHash('sha1').update(toSign).digest('hex');
+}
+
+export function createDirectCloudinaryUploadSignature(params: {
+  folder: string;
+  resourceType: 'image' | 'video';
+}): {
+  cloudName: string;
+  uploadUrl: string;
+  folder: string;
+  timestamp?: string;
+  apiKey?: string;
+  signature?: string;
+  uploadPreset?: string;
+  transformation?: string;
+  eager?: string;
+  eagerAsync?: string;
+} {
+  const creds = getCloudinaryCredentials();
+  if (!creds) {
+    throw new Error(
+      'Cloudinary is not configured. Add CLOUDINARY_URL (or CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET).'
+    );
+  }
+
+  const folderPath = `ctgm/${params.folder}`;
+  const uploadUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(creds.cloudName)}/${params.resourceType}/upload`;
+
+  if (creds.apiKey && creds.apiSecret) {
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const signParams: Record<string, string> = {
+      folder: folderPath,
+      timestamp,
+    };
+
+    if (params.resourceType === 'image') {
+      signParams.transformation = CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION;
+    } else {
+      signParams.eager = CLOUDINARY_VIDEO_EAGER_TRANSFORMATIONS;
+      signParams.eager_async = 'true';
+    }
+
+    const signature = signCloudinaryParams(signParams, creds.apiSecret);
+    return {
+      cloudName: creds.cloudName,
+      uploadUrl,
+      folder: folderPath,
+      timestamp,
+      apiKey: creds.apiKey,
+      signature,
+      transformation: signParams.transformation,
+      eager: signParams.eager,
+      eagerAsync: signParams.eager_async,
+    };
+  }
+
+  return {
+    cloudName: creds.cloudName,
+    uploadUrl,
+    folder: folderPath,
+    uploadPreset: creds.uploadPreset,
+    transformation: params.resourceType === 'image' ? CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION : undefined,
+  };
+}
+
 export async function uploadBufferToCloudinary(params: {
   buffer: Buffer;
   fileName: string;
   mimeType: string;
   folder: string;
-}): Promise<{ secureUrl: string; publicId: string; resourceType: 'image' | 'video' | 'raw' }> {
+}): Promise<{
+  secureUrl: string;
+  publicId: string;
+  resourceType: 'image' | 'video' | 'raw';
+  width?: number;
+  height?: number;
+  bytes?: number;
+  format?: string;
+  duration?: number;
+}> {
   const creds = getCloudinaryCredentials();
   if (!creds) {
     throw new Error(
@@ -81,10 +174,14 @@ export async function uploadBufferToCloudinary(params: {
   fd.append('file', blob, params.fileName);
   fd.append('folder', folderPath);
 
-  // Only compress image uploads; NEVER apply image compression transformations to videos or raw PDFs
   const transformation = resourceType === 'image' ? CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION : undefined;
+  const eager = resourceType === 'video' ? CLOUDINARY_VIDEO_EAGER_TRANSFORMATIONS : undefined;
   if (transformation) {
     fd.append('transformation', transformation);
+  }
+  if (eager) {
+    fd.append('eager', eager);
+    fd.append('eager_async', 'true');
   }
 
   if (creds.apiKey && creds.apiSecret) {
@@ -96,12 +193,11 @@ export async function uploadBufferToCloudinary(params: {
     if (transformation) {
       signParams.transformation = transformation;
     }
-    const toSign =
-      Object.keys(signParams)
-        .sort()
-        .map((k) => `${k}=${signParams[k]}`)
-        .join('&') + creds.apiSecret;
-    const signature = crypto.createHash('sha1').update(toSign).digest('hex');
+    if (eager) {
+      signParams.eager = eager;
+      signParams.eager_async = 'true';
+    }
+    const signature = signCloudinaryParams(signParams, creds.apiSecret);
     fd.append('timestamp', timestamp);
     fd.append('api_key', creds.apiKey);
     fd.append('signature', signature);
@@ -127,5 +223,10 @@ export async function uploadBufferToCloudinary(params: {
     secureUrl: String(json.secure_url),
     publicId: String(json.public_id || ''),
     resourceType,
+    width: typeof json.width === 'number' ? json.width : undefined,
+    height: typeof json.height === 'number' ? json.height : undefined,
+    bytes: typeof json.bytes === 'number' ? json.bytes : undefined,
+    format: typeof json.format === 'string' ? json.format : undefined,
+    duration: typeof json.duration === 'number' ? json.duration : undefined,
   };
 }

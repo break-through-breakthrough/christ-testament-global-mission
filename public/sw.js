@@ -4,6 +4,7 @@ const APP_SHELL_URLS = [
   '/',
   '/scriptures',
   '/events',
+  '/sermons',
   '/media',
   '/ministry',
   '/giving',

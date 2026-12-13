@@ -280,7 +280,7 @@ export default function HomePage() {
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-serif-editorial text-2xl font-semibold">Ministry Updates</h2>
-                <Link href="/media" className="text-xs font-semibold hover:underline">All Updates</Link>
+                <Link href="/sermons" className="text-xs font-semibold hover:underline">All Updates</Link>
               </div>
               {updates.length > 0 ? (
                 <div className="space-y-3">
@@ -304,7 +304,7 @@ export default function HomePage() {
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-serif-editorial text-2xl font-semibold">Featured Sermons</h2>
-                <Link href="/media" className="text-xs font-semibold hover:underline">Sermon Library</Link>
+                <Link href="/sermons" className="text-xs font-semibold hover:underline">Sermon Library</Link>
               </div>
               {orderedSermons.length > 0 ? (
                 <div className="space-y-3">

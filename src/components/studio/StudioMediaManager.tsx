@@ -1,13 +1,39 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
-import { CheckSquare, Eye, EyeOff, FolderPlus, FolderOpen, ImageIcon, Pencil, Square, Trash2, Upload } from 'lucide-react';
+import {
+  CheckSquare,
+  Download,
+  Eye,
+  EyeOff,
+  Film,
+  FolderOpen,
+  FolderPlus,
+  ImageIcon,
+  Lock,
+  Pencil,
+  Square,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
-import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
+import {
+  buildVideoVariantsForMetadata,
+  getCloudinaryVideoThumbnailUrl,
+  optimizeCloudinaryUrl,
+} from '@/lib/cloudinary-url';
 import { getNairobiToday } from '@/lib/daily-cycle';
 import { canRectifyExisting, hasPermission } from '@/lib/permissions';
-import { uploadFileToMediaStorage } from '@/lib/upload-client';
-import type { MediaAlbumItem, MediaGalleryItem, SermonItem } from '@/lib/types';
+import {
+  uploadFileToMediaStorage,
+  uploadMediaDirectToCloudinary,
+} from '@/lib/upload-client';
+import type {
+  MediaAlbumItem,
+  MediaGalleryItem,
+  MediaVisibilityStatus,
+  SermonItem,
+} from '@/lib/types';
 
 const ALBUM_PRESETS = [
   'Last Mission',
@@ -26,6 +52,13 @@ const MEDIA_CATEGORIES = [
   'Church activities',
 ];
 
+const VISIBILITY_LABELS: Record<MediaVisibilityStatus, string> = {
+  published: 'Published (Public)',
+  members_only: 'Members Only',
+  leaders_only: 'Leaders Only',
+  unpublished: 'Unpublished Draft',
+};
+
 export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void }) {
   const { sermons, mediaAlbums, media, user, refresh } = usePortal();
   const canRectify = canRectifyExisting(user);
@@ -33,7 +66,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
   const uploadFormRef = useRef<HTMLFormElement | null>(null);
   const today = getNairobiToday();
 
-  const [subTab, setSubTab] = useState<'photos' | 'sermons'>('photos');
+  const [subTab, setSubTab] = useState<'photos' | 'videos' | 'sermons'>('photos');
 
   // --- SERMONS STATE ---
   const [serForm, setSerForm] = useState({
@@ -59,11 +92,28 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     album_date: today,
     category: 'Evangelism',
   });
+  const [photoUploadVisibility, setPhotoUploadVisibility] = useState<MediaVisibilityStatus>('unpublished');
+  const [photoAllowDownload, setPhotoAllowDownload] = useState(true);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [uploadingProgress, setUploadingProgress] = useState('');
 
-  // --- VIDEO LINK ADD FORM ---
-  const [videoForm, setVideoForm] = useState({
+  // --- DIRECT VIDEO UPLOAD & COMPRESSION ---
+  const [videoFiles, setVideoFiles] = useState<File[]>([]);
+  const [videoFormMeta, setVideoFormMeta] = useState({
+    title: '',
+    category: 'Conferences',
+    caption: '',
+    media_date: today,
+    visibility: 'unpublished' as MediaVisibilityStatus,
+    allow_download: true,
+    thumbnail_url: '',
+  });
+  const [videoUploadPct, setVideoUploadPct] = useState<number | null>(null);
+  const [videoUploadStatus, setVideoUploadStatus] = useState('');
+  const [uploadingCustomThumb, setUploadingCustomThumb] = useState(false);
+
+  // --- EXTERNAL VIDEO LINK FORM ---
+  const [videoLinkForm, setVideoLinkForm] = useState({
     title: '',
     category: 'Conferences',
     media_url: '',
@@ -75,15 +125,13 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
   // --- MANAGEMENT / PRIVATE AREA FILTERING & EDITING ---
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'unpublished' | 'published'>('all');
   const [openAlbumId, setOpenAlbumId] = useState<string | null>(null);
-  const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [bulkMoveAlbumId, setBulkMoveAlbumId] = useState('');
 
-  // Edit single album
   const [editingAlbum, setEditingAlbum] = useState<MediaAlbumItem | null>(null);
   const [uploadingCover, setUploadingCover] = useState(false);
-  // Edit single photo
-  const [editingPhoto, setEditingPhoto] = useState<MediaGalleryItem | null>(null);
-  const [replacingPhoto, setReplacingPhoto] = useState(false);
+  const [editingItem, setEditingItem] = useState<MediaGalleryItem | null>(null);
+  const [replacingMedia, setReplacingMedia] = useState(false);
 
   const imageItems = useMemo(() => media.filter((m) => m.media_type === 'image'), [media]);
   const videoItems = useMemo(() => media.filter((m) => m.media_type === 'video'), [media]);
@@ -102,8 +150,8 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     onSaved(`Error: ${d.error || fallback}`);
   };
 
-  // BULK CLOUDINARY UPLOAD (Saves initially to private/unpublished area!)
-  const handleBulkUpload = async (e: React.FormEvent) => {
+  // BULK PHOTO UPLOAD WITH AUTOMATIC COMPRESSION & DOWNLOAD PERMISSION CONTROL
+  const handleBulkPhotoUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pendingFiles.length === 0) {
       onSaved('Error: Please select one or more photos to upload.');
@@ -119,26 +167,39 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     }
 
     const total = pendingFiles.length;
-    const uploaded: Array<{ title: string; category: string; media_url: string; caption: string; media_date: string }> = [];
+    const uploadedItems: Array<Record<string, unknown>> = [];
     const targetAlb = mediaAlbums.find((a) => a.id === selectedTargetAlbumId);
     const groupCategory = uploadMode === 'existing' ? targetAlb?.category || 'Evangelism' : newAlbumForm.category;
     const groupDate = uploadMode === 'existing' ? targetAlb?.album_date || today : newAlbumForm.album_date;
 
     for (let i = 0; i < pendingFiles.length; i += 3) {
       const batch = pendingFiles.slice(i, i + 3);
-      setUploadingProgress(`Optimizing & uploading ${Math.min(i + batch.length, total)} of ${total} photos to Cloudinary...`);
-      const results = await Promise.all(batch.map((file) => uploadFileToMediaStorage(file, 'media-gallery')));
+      setUploadingProgress(
+        `Compressing & uploading ${Math.min(i + batch.length, total)} of ${total} photos to Cloudinary...`
+      );
+      const results = await Promise.all(
+        batch.map((file) => uploadMediaDirectToCloudinary(file, 'media-gallery'))
+      );
       for (let j = 0; j < results.length; j++) {
         const res = results[j];
         const file = batch[j];
         if (res.ok) {
           const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
-          uploaded.push({
-            title: cleanName || `Photo ${uploaded.length + 1}`,
+          uploadedItems.push({
+            title: cleanName || `Photo ${uploadedItems.length + 1}`,
             category: groupCategory,
+            media_type: 'image',
             media_url: res.url,
+            cloudinary_public_id: res.publicId,
             caption: '',
             media_date: groupDate,
+            visibility: photoUploadVisibility,
+            allow_download: photoAllowDownload,
+            width: res.width,
+            height: res.height,
+            file_bytes: res.bytes,
+            format: res.format,
+            compression_summary: res.compressionSummary,
           });
         } else {
           setUploadingProgress('');
@@ -148,14 +209,14 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
       }
     }
 
-    setUploadingProgress('Saving photos to Neon Private Management Area...');
+    setUploadingProgress('Saving compressed photos in Neon...');
     const saveRes = await fetch('/api/admin/media-bulk', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         album_id: uploadMode === 'existing' ? selectedTargetAlbumId : null,
         new_album: uploadMode === 'new' ? newAlbumForm : undefined,
-        photos: uploaded,
+        items: uploadedItems,
       }),
     });
     setUploadingProgress('');
@@ -174,37 +235,110 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
       setOpenAlbumId(savedData.albumId);
     }
     await refresh();
-    onSaved(
-      `${savedData.insertedCount} photos uploaded to Cloudinary & saved in the Private Management Area (unpublished). Review and click Publish when ready.`
-    );
+    onSaved(`${savedData.insertedCount} compressed photo(s) uploaded and saved cleanly.`);
   };
 
-  const runBulkPhotoAction = async (action: 'publish' | 'unpublish' | 'move_album' | 'delete') => {
-    if (selectedPhotoIds.length === 0) return;
+  // DIRECT CLOUDINARY VIDEO UPLOAD + AUTOMATIC TRANSCODING/COMPRESSION
+  const handleDirectVideoUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (videoFiles.length === 0) {
+      onSaved('Error: Select an MP4, MOV, or WebM video file first.');
+      return;
+    }
+
+    const uploadedVideos: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < videoFiles.length; i++) {
+      const f = videoFiles[i];
+      setVideoUploadStatus(`Uploading & compressing video ${i + 1} of ${videoFiles.length}: ${f.name}`);
+      setVideoUploadPct(0);
+
+      const res = await uploadMediaDirectToCloudinary(f, 'media-gallery', (pct) => {
+        setVideoUploadPct(pct);
+      });
+      if (!res.ok) {
+        setVideoUploadStatus('');
+        setVideoUploadPct(null);
+        onSaved(`Error: Video upload failed (${f.name}) — ${res.error}`);
+        return;
+      }
+
+      const fallbackTitle = f.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+      uploadedVideos.push({
+        title:
+          videoFiles.length === 1 && videoFormMeta.title.trim()
+            ? videoFormMeta.title.trim()
+            : videoFormMeta.title.trim()
+            ? `${videoFormMeta.title.trim()} (${i + 1})`
+            : fallbackTitle || `CTGM Video ${i + 1}`,
+        category: videoFormMeta.category,
+        media_type: 'video',
+        media_url: res.url,
+        thumbnail_url:
+          (i === 0 ? videoFormMeta.thumbnail_url : '') || getCloudinaryVideoThumbnailUrl(res.url),
+        cloudinary_public_id: res.publicId,
+        platform: 'Cloudinary Optimized MP4',
+        caption: videoFormMeta.caption.trim() || null,
+        media_date: videoFormMeta.media_date,
+        visibility: videoFormMeta.visibility,
+        allow_download: videoFormMeta.allow_download,
+        processing_status: 'ready',
+        compression_summary: 'H.264/AAC MP4 compressed (360p/480p/720p/1080p adaptive without upscaling)',
+        duration_seconds: res.duration,
+        width: res.width,
+        height: res.height,
+        file_bytes: res.bytes,
+        format: res.format,
+      });
+    }
+
+    setVideoUploadStatus('Saving compressed video metadata & playback variants to Neon...');
+    const saveRes = await fetch('/api/admin/media-bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: uploadedVideos }),
+    });
+    setVideoUploadStatus('');
+    setVideoUploadPct(null);
+
+    if (!saveRes.ok) {
+      await reportError(saveRes, 'Could not save uploaded video.');
+      return;
+    }
+
+    setVideoFiles([]);
+    setVideoFormMeta({
+      title: '',
+      category: 'Conferences',
+      caption: '',
+      media_date: today,
+      visibility: 'unpublished',
+      allow_download: true,
+      thumbnail_url: '',
+    });
+    await refresh();
+    onSaved(`${uploadedVideos.length} video(s) uploaded, compressed, and saved with automatic thumbnails.`);
+  };
+
+  const runBulkAction = async (
+    action: 'publish' | 'unpublish' | 'enable_download' | 'disable_download' | 'move_album' | 'delete'
+  ) => {
+    if (selectedItemIds.length === 0) return;
     const res = await fetch('/api/admin/media-bulk', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action,
-        photo_ids: selectedPhotoIds,
+        item_ids: selectedItemIds,
         album_id: action === 'move_album' ? bulkMoveAlbumId || null : undefined,
       }),
     });
     if (!res.ok) {
-      await reportError(res, 'Bulk photo update failed.');
+      await reportError(res, 'Bulk media update failed.');
       return;
     }
-    setSelectedPhotoIds([]);
+    setSelectedItemIds([]);
     await refresh();
-    onSaved(
-      action === 'publish'
-        ? 'Selected photos published to the public gallery.'
-        : action === 'unpublish'
-        ? 'Selected photos moved to private unpublished management.'
-        : action === 'move_album'
-        ? 'Selected photos moved to chosen album.'
-        : 'Selected photos deleted.'
-    );
+    onSaved('Selected media items updated cleanly.');
   };
 
   const toggleAlbumPublish = async (album: MediaAlbumItem) => {
@@ -226,23 +360,45 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     onSaved(`Album "${album.title}" is now ${next ? 'PUBLISHED publicly' : 'PRIVATE (Unpublished)'}.`);
   };
 
-  const toggleSinglePhotoPublish = async (photo: MediaGalleryItem) => {
-    const next = !photo.is_published;
+  const toggleSingleItemPublish = async (item: MediaGalleryItem) => {
+    const nextPub = !item.is_published;
     const res = await fetch('/api/admin/resource', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         table: 'media_gallery',
-        id: photo.id,
-        payload: { is_published: next },
+        id: item.id,
+        payload: {
+          is_published: nextPub,
+          visibility: nextPub ? 'published' : 'unpublished',
+        },
       }),
     });
     if (!res.ok) {
-      await reportError(res, 'Could not update photo visibility.');
+      await reportError(res, 'Could not update visibility.');
       return;
     }
     await refresh();
-    onSaved(`Photo "${photo.title}" is now ${next ? 'PUBLISHED' : 'PRIVATE (Unpublished)'}.`);
+    onSaved(`"${item.title}" is now ${nextPub ? 'PUBLISHED' : 'UNPUBLISHED DRAFT'}.`);
+  };
+
+  const toggleSingleDownload = async (item: MediaGalleryItem) => {
+    const next = item.allow_download === false;
+    const res = await fetch('/api/admin/resource', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        table: 'media_gallery',
+        id: item.id,
+        payload: { allow_download: next },
+      }),
+    });
+    if (!res.ok) {
+      await reportError(res, 'Could not update download permission.');
+      return;
+    }
+    await refresh();
+    onSaved(`Downloads ${next ? 'ENABLED' : 'DISABLED'} for "${item.title}".`);
   };
 
   return (
@@ -250,12 +406,27 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => setSubTab('photos')}
-          className={`px-4 py-2 rounded border font-semibold cursor-pointer ${
+          onClick={() => {
+            setSubTab('photos');
+            setSelectedItemIds([]);
+          }}
+          className={`px-4 py-2 rounded border font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
             subTab === 'photos' ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
           }`}
         >
-          Photo Albums, Bulk Upload &amp; Gallery Publishing ({imageItems.length})
+          <ImageIcon className="w-3.5 h-3.5" /> Photos &amp; Albums ({imageItems.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab('videos');
+            setSelectedItemIds([]);
+          }}
+          className={`px-4 py-2 rounded border font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+            subTab === 'videos' ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+          }`}
+        >
+          <Film className="w-3.5 h-3.5" /> Video Uploads &amp; Links ({videoItems.length})
         </button>
         <button
           type="button"
@@ -264,24 +435,205 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
             subTab === 'sermons' ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
           }`}
         >
-          Sermons &amp; Video Links ({sermons.length + videoItems.length})
+          Sermons Library ({sermons.length})
         </button>
       </div>
 
-      {subTab === 'photos' ? (
-        <div className="space-y-6">
-          {/* Private-First Upload Notice */}
-          <div className="ctgm-surface-alt border rounded p-3.5 text-xs">
-            <strong>Private Management First:</strong> Newly uploaded photos are saved directly to Cloudinary and placed in your{' '}
-            <strong>Private / Unpublished Management Area</strong> in Neon. They do not appear on the public website until an authorized leader clicks{' '}
-            <strong>Publish</strong>.
+      {/* SHARED EDIT ITEM MODAL */}
+      {editingItem && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const isVid = editingItem.media_type === 'video';
+            const res = await fetch('/api/admin/resource', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                table: 'media_gallery',
+                id: editingItem.id,
+                payload: {
+                  title: editingItem.title,
+                  caption: editingItem.caption,
+                  category: editingItem.category,
+                  media_date: editingItem.media_date,
+                  album_id: editingItem.album_id || null,
+                  media_url: editingItem.media_url,
+                  thumbnail_url: editingItem.thumbnail_url || null,
+                  visibility: editingItem.visibility || (editingItem.is_published ? 'published' : 'unpublished'),
+                  allow_download: editingItem.allow_download !== false,
+                  video_variants: isVid
+                    ? buildVideoVariantsForMetadata(editingItem.media_url, editingItem.height)
+                    : undefined,
+                },
+              }),
+            });
+            if (!res.ok) {
+              await reportError(res, 'Could not update media details.');
+              return;
+            }
+            setEditingItem(null);
+            await refresh();
+            onSaved('Media item details & permissions saved.');
+          }}
+          className="border-2 rounded p-5 ctgm-surface space-y-3"
+          style={{ borderColor: 'var(--ctgm-accent)' }}
+        >
+          <div className="font-semibold text-sm">
+            Edit {editingItem.media_type === 'video' ? 'Video' : 'Photo'} Details, Visibility &amp; Download Settings
+          </div>
+          <div className="flex flex-col sm:flex-row gap-4 items-start">
+            {editingItem.media_type === 'video' ? (
+              <video
+                src={
+                  buildVideoVariantsForMetadata(editingItem.media_url, editingItem.height).compressed ||
+                  editingItem.media_url
+                }
+                poster={
+                  optimizeCloudinaryUrl(editingItem.thumbnail_url, { width: 480 }) ||
+                  getCloudinaryVideoThumbnailUrl(editingItem.media_url, 480)
+                }
+                controls
+                className="w-56 h-36 bg-black rounded border shrink-0"
+              />
+            ) : (
+              <img
+                src={optimizeCloudinaryUrl(editingItem.media_url, { width: 400 })}
+                alt={editingItem.title}
+                className="w-36 h-28 object-cover rounded border shrink-0"
+              />
+            )}
+
+            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
+              <input
+                type="text"
+                required
+                placeholder="Title"
+                value={editingItem.title}
+                onChange={(e) => setEditingItem({ ...editingItem, title: e.target.value })}
+                className="px-3 py-2 rounded border ctgm-surface"
+              />
+              <input
+                type="date"
+                value={editingItem.media_date}
+                onChange={(e) => setEditingItem({ ...editingItem, media_date: e.target.value })}
+                className="px-3 py-2 rounded border ctgm-surface font-mono-data"
+              />
+              <select
+                value={editingItem.category}
+                onChange={(e) => setEditingItem({ ...editingItem, category: e.target.value })}
+                className="px-3 py-2 rounded border ctgm-surface"
+              >
+                {MEDIA_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <select
+                value={editingItem.visibility || (editingItem.is_published ? 'published' : 'unpublished')}
+                onChange={(e) => {
+                  const v = e.target.value as MediaVisibilityStatus;
+                  setEditingItem({
+                    ...editingItem,
+                    visibility: v,
+                    is_published: v === 'published' || v === 'members_only',
+                  });
+                }}
+                className="px-3 py-2 rounded border ctgm-surface"
+              >
+                {(Object.keys(VISIBILITY_LABELS) as MediaVisibilityStatus[]).map((v) => (
+                  <option key={v} value={v}>{VISIBILITY_LABELS[v]}</option>
+                ))}
+              </select>
+              {editingItem.media_type === 'image' && (
+                <select
+                  value={editingItem.album_id || ''}
+                  onChange={(e) => setEditingItem({ ...editingItem, album_id: e.target.value || null })}
+                  className="px-3 py-2 rounded border ctgm-surface"
+                >
+                  <option value="">No Album (Ungrouped)</option>
+                  {mediaAlbums.map((alb) => (
+                    <option key={alb.id} value={alb.id}>{alb.title}</option>
+                  ))}
+                </select>
+              )}
+              <label className="flex items-center gap-2 px-3 py-2 rounded border ctgm-surface-alt cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editingItem.allow_download !== false}
+                  onChange={(e) => setEditingItem({ ...editingItem, allow_download: e.target.checked })}
+                />
+                <span>Allow Downloads (Optimized High Quality)</span>
+              </label>
+              <input
+                type="text"
+                placeholder="Description / Caption"
+                value={editingItem.caption || ''}
+                onChange={(e) => setEditingItem({ ...editingItem, caption: e.target.value })}
+                className="sm:col-span-2 px-3 py-2 rounded border ctgm-surface"
+              />
+            </div>
           </div>
 
-          {/* 1. Bulk Photo Upload + Group / Album Creator */}
-          <form ref={uploadFormRef} onSubmit={handleBulkUpload} className="ctgm-surface border rounded p-6 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {editingItem.media_type === 'image' ? (
+              <label className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" /> {replacingMedia ? 'Uploading...' : 'Replace Image File'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!f) return;
+                    setReplacingMedia(true);
+                    const up = await uploadFileToMediaStorage(f, 'media-gallery');
+                    setReplacingMedia(false);
+                    if (up.ok) setEditingItem((p) => (p ? { ...p, media_url: up.url } : null));
+                    else onSaved(`Error: ${up.error}`);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            ) : (
+              <label className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" /> {replacingMedia ? 'Uploading Thumbnail...' : 'Upload Custom Video Thumbnail'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!f) return;
+                    setReplacingMedia(true);
+                    const up = await uploadFileToMediaStorage(f, 'media-gallery');
+                    setReplacingMedia(false);
+                    if (up.ok) setEditingItem((p) => (p ? { ...p, thumbnail_url: up.url } : null));
+                    else onSaved(`Error: ${up.error}`);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            )}
+            <button type="submit" disabled={replacingMedia} className="px-4 py-1.5 rounded ctgm-btn-primary font-semibold cursor-pointer">
+              Save Changes
+            </button>
+            <button type="button" onClick={() => setEditingItem(null)} className="px-4 py-1.5 rounded border ctgm-surface cursor-pointer">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* TAB 1: PHOTOS & ALBUMS */}
+      {subTab === 'photos' && (
+        <div className="space-y-6">
+          <div className="ctgm-surface-alt border rounded p-3.5 text-xs">
+            <strong>Automatic Photo Compression &amp; Downloads:</strong> Uploaded photos are compressed (`q_auto`, capped at `2000px`) on Cloudinary, placed in the chosen visibility state, and served with a crisp download button when enabled.
+          </div>
+
+          <form ref={uploadFormRef} onSubmit={handleBulkPhotoUpload} className="ctgm-surface border rounded p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-serif-editorial text-2xl font-semibold flex items-center gap-2">
-                <FolderPlus className="w-5 h-5" /> Bulk Upload Multiple Photos into an Album / Group
+                <FolderPlus className="w-5 h-5" /> Bulk Upload Compressed Photos
               </h2>
               <div className="flex gap-2">
                 <button
@@ -324,7 +676,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   <input
                     type="text"
                     required
-                    placeholder="Group / Album Title (e.g. Christmas Mission 2026)"
+                    placeholder="Group / Album Title"
                     value={newAlbumForm.title}
                     onChange={(e) => setNewAlbumForm({ ...newAlbumForm, title: e.target.value })}
                     className="px-3 py-2 rounded border ctgm-surface"
@@ -348,7 +700,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                 </div>
                 <input
                   type="text"
-                  placeholder="Album Description (what happened during this mission or event)"
+                  placeholder="Album Description"
                   value={newAlbumForm.description}
                   onChange={(e) => setNewAlbumForm({ ...newAlbumForm, description: e.target.value })}
                   className="w-full px-3 py-2 rounded border ctgm-surface"
@@ -373,15 +725,38 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
               </div>
             )}
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium mb-1">Initial Photo Visibility</label>
+                <select
+                  value={photoUploadVisibility}
+                  onChange={(e) => setPhotoUploadVisibility(e.target.value as MediaVisibilityStatus)}
+                  className="w-full px-3 py-2 rounded border ctgm-surface"
+                >
+                  {(Object.keys(VISIBILITY_LABELS) as MediaVisibilityStatus[]).map((v) => (
+                    <option key={v} value={v}>{VISIBILITY_LABELS[v]}</option>
+                  ))}
+                </select>
+              </div>
+              <label className="flex items-center gap-2 px-3 py-2 rounded border ctgm-surface-alt cursor-pointer self-end">
+                <input
+                  type="checkbox"
+                  checked={photoAllowDownload}
+                  onChange={(e) => setPhotoAllowDownload(e.target.checked)}
+                />
+                <span>Allow Visitors / Members to Download These Photos</span>
+              </label>
+            </div>
+
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
                 <Upload className="w-4 h-4" />
                 {pendingFiles.length > 0
-                  ? `${pendingFiles.length} Photos Selected (Click to Change)`
-                  : 'Select Multiple Photos at Once'}
+                  ? `${pendingFiles.length} Photos Selected`
+                  : 'Select Photos (JPG, PNG, WebP)'}
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   multiple
                   onChange={(e) => {
                     const files = Array.from(e.target.files || []);
@@ -397,12 +772,12 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                 disabled={Boolean(uploadingProgress) || pendingFiles.length === 0}
                 className="px-5 py-2.5 rounded ctgm-btn-accent font-semibold uppercase tracking-wider cursor-pointer disabled:opacity-50"
               >
-                {uploadingProgress || `Upload ${pendingFiles.length || ''} Photos to Private Studio`}
+                {uploadingProgress || `Upload & Compress ${pendingFiles.length || ''} Photos`}
               </button>
             </div>
           </form>
 
-          {/* 2. Photo Albums List */}
+          {/* Albums Listing */}
           <div className="ctgm-surface border rounded p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-serif-editorial text-xl font-semibold">
@@ -413,7 +788,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   type="button"
                   onClick={() => {
                     setOpenAlbumId(null);
-                    setSelectedPhotoIds([]);
+                    setSelectedItemIds([]);
                   }}
                   className="underline font-semibold cursor-pointer"
                 >
@@ -426,7 +801,6 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {mediaAlbums.map((alb) => {
                   const albPhotos = imageItems.filter((p) => p.album_id === alb.id);
-                  const albCount = albPhotos.length;
                   const albPubCount = albPhotos.filter((p) => p.is_published).length;
                   const coverSrc = alb.cover_url || albPhotos[0]?.media_url || null;
                   return (
@@ -459,9 +833,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                             </div>
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                                alb.is_published
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-amber-100 text-amber-800'
+                                alb.is_published ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                               }`}
                             >
                               {alb.is_published ? 'Published' : 'Private'}
@@ -469,7 +841,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                           </div>
                           {alb.description && <p className="ctgm-muted line-clamp-2">{alb.description}</p>}
                           <div className="ctgm-muted font-mono-data">
-                            {albCount} total ({albPubCount} published)
+                            {albPhotos.length} total ({albPubCount} published)
                           </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5 pt-1">
@@ -477,7 +849,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                             type="button"
                             onClick={() => {
                               setOpenAlbumId(alb.id);
-                              setSelectedPhotoIds([]);
+                              setSelectedItemIds([]);
                             }}
                             className="px-2.5 py-1 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
@@ -520,7 +892,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                                   if (res.ok) {
                                     if (openAlbumId === alb.id) setOpenAlbumId(null);
                                     await refresh();
-                                    onSaved('Album deleted (existing photos unlinked cleanly).');
+                                    onSaved('Album deleted cleanly.');
                                   } else {
                                     await reportError(res, 'Could not delete album.');
                                   }
@@ -538,10 +910,10 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                 })}
               </div>
             ) : (
-              <p className="ctgm-muted">No photo groups yet. Use the form above to create one and bulk upload photos.</p>
+              <p className="ctgm-muted">No photo groups yet. Use the form above to create one.</p>
             )}
 
-            {/* Inline Album Editor + Cover Thumbnail Picker */}
+            {/* Inline Album Editor */}
             {editingAlbum && (
               <form
                 onSubmit={async (e) => {
@@ -647,33 +1019,6 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       </button>
                     )}
                   </div>
-
-                  {imageItems.filter((p) => p.album_id === editingAlbum.id).length > 0 && (
-                    <div className="space-y-1">
-                      <div className="ctgm-muted">Or select a cover thumbnail from photos in this album:</div>
-                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                        {imageItems
-                          .filter((p) => p.album_id === editingAlbum.id)
-                          .slice(0, 12)
-                          .map((ph) => (
-                            <button
-                              key={ph.id}
-                              type="button"
-                              onClick={() => setEditingAlbum({ ...editingAlbum, cover_url: ph.media_url })}
-                              className={`rounded overflow-hidden border-2 cursor-pointer ${
-                                editingAlbum.cover_url === ph.media_url ? 'border-[#8B6F3E]' : 'border-transparent'
-                              }`}
-                            >
-                              <img
-                                src={optimizeCloudinaryUrl(ph.media_url, { width: 160 })}
-                                alt={ph.title}
-                                className="w-12 h-9 object-cover"
-                              />
-                            </button>
-                          ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 <div className="flex gap-2">
@@ -688,17 +1033,15 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
             )}
           </div>
 
-          {/* 3. Photo Management & Bulk Publish Grid */}
+          {/* Photo Management Grid */}
           <div className="ctgm-surface border rounded p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="font-serif-editorial text-xl font-semibold">
-                  {openAlbumId
-                    ? `Photos in "${mediaAlbums.find((a) => a.id === openAlbumId)?.title || 'Album'}"`
-                    : 'Private & Published Photo Management'}{' '}
-                  ({filteredPhotos.length})
-                </h3>
-              </div>
+              <h3 className="font-serif-editorial text-xl font-semibold">
+                {openAlbumId
+                  ? `Photos in "${mediaAlbums.find((a) => a.id === openAlbumId)?.title || 'Album'}"`
+                  : 'Photo Management & Download Permissions'}{' '}
+                ({filteredPhotos.length})
+              </h3>
               <div className="flex flex-wrap gap-1.5">
                 {(['all', 'unpublished', 'published'] as const).map((f) => (
                   <button
@@ -709,43 +1052,41 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       visibilityFilter === f ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface-alt'
                     }`}
                   >
-                    {f === 'unpublished' ? 'Private (Unpublished)' : f}
+                    {f === 'unpublished' ? 'Drafts / Private' : f}
                   </button>
                 ))}
                 {filteredPhotos.length > 0 && canManageMedia && (
                   <button
                     type="button"
                     onClick={() => {
-                      if (selectedPhotoIds.length === filteredPhotos.length) {
-                        setSelectedPhotoIds([]);
+                      if (selectedItemIds.length === filteredPhotos.length) {
+                        setSelectedItemIds([]);
                       } else {
-                        setSelectedPhotoIds(filteredPhotos.map((p) => p.id));
+                        setSelectedItemIds(filteredPhotos.map((p) => p.id));
                       }
                     }}
                     className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
                   >
-                    {selectedPhotoIds.length === filteredPhotos.length ? 'Unselect All' : 'Select All'}
+                    {selectedItemIds.length === filteredPhotos.length ? 'Unselect All' : 'Select All'}
                   </button>
                 )}
               </div>
             </div>
 
-            {selectedPhotoIds.length > 0 && canManageMedia && (
+            {selectedItemIds.length > 0 && canManageMedia && (
               <div className="ctgm-surface-alt border rounded p-3 flex flex-wrap items-center gap-2">
-                <span className="font-semibold">{selectedPhotoIds.length} Selected:</span>
-                <button
-                  type="button"
-                  onClick={() => runBulkPhotoAction('publish')}
-                  className="px-3 py-1 rounded ctgm-btn-primary font-semibold cursor-pointer"
-                >
-                  Bulk Publish
+                <span className="font-semibold">{selectedItemIds.length} Selected:</span>
+                <button type="button" onClick={() => runBulkAction('publish')} className="px-3 py-1 rounded ctgm-btn-primary font-semibold cursor-pointer">
+                  Publish
                 </button>
-                <button
-                  type="button"
-                  onClick={() => runBulkPhotoAction('unpublish')}
-                  className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
-                >
-                  Bulk Unpublish
+                <button type="button" onClick={() => runBulkAction('unpublish')} className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer">
+                  Unpublish
+                </button>
+                <button type="button" onClick={() => runBulkAction('enable_download')} className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer">
+                  Enable Downloads
+                </button>
+                <button type="button" onClick={() => runBulkAction('disable_download')} className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer">
+                  Disable Downloads
                 </button>
                 <select
                   value={bulkMoveAlbumId}
@@ -757,134 +1098,20 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                     <option key={alb.id} value={alb.id}>{alb.title}</option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  onClick={() => runBulkPhotoAction('move_album')}
-                  className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
-                >
-                  Move Selected
+                <button type="button" onClick={() => runBulkAction('move_album')} className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer">
+                  Move
                 </button>
-                <button
-                  type="button"
-                  onClick={() => runBulkPhotoAction('delete')}
-                  className="px-3 py-1 rounded border border-red-300 text-red-700 font-semibold cursor-pointer ml-auto"
-                >
-                  Delete Selected
+                <button type="button" onClick={() => runBulkAction('delete')} className="px-3 py-1 rounded border border-red-300 text-red-700 font-semibold cursor-pointer ml-auto">
+                  Delete
                 </button>
               </div>
             )}
 
-            {/* Inline Photo Detail Editor */}
-            {editingPhoto && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const res = await fetch('/api/admin/resource', {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      table: 'media_gallery',
-                      id: editingPhoto.id,
-                      payload: {
-                        title: editingPhoto.title,
-                        caption: editingPhoto.caption,
-                        category: editingPhoto.category,
-                        media_date: editingPhoto.media_date,
-                        album_id: editingPhoto.album_id || null,
-                        media_url: editingPhoto.media_url,
-                        is_published: editingPhoto.is_published,
-                      },
-                    }),
-                  });
-                  if (!res.ok) {
-                    await reportError(res, 'Could not update photo.');
-                    return;
-                  }
-                  setEditingPhoto(null);
-                  await refresh();
-                  onSaved('Photo details updated.');
-                }}
-                className="border rounded p-4 ctgm-surface-alt space-y-3"
-              >
-                <div className="font-semibold">Edit Photo Details / Replace Image</div>
-                <div className="flex flex-col sm:flex-row gap-4 items-start">
-                  <img src={optimizeCloudinaryUrl(editingPhoto.media_url, { width: 400 })} alt={editingPhoto.title} className="w-32 h-24 object-cover rounded border shrink-0" />
-                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
-                    <input
-                      type="text"
-                      required
-                      placeholder="Photo Title"
-                      value={editingPhoto.title}
-                      onChange={(e) => setEditingPhoto({ ...editingPhoto, title: e.target.value })}
-                      className="px-3 py-2 rounded border ctgm-surface"
-                    />
-                    <input
-                      type="date"
-                      value={editingPhoto.media_date}
-                      onChange={(e) => setEditingPhoto({ ...editingPhoto, media_date: e.target.value })}
-                      className="px-3 py-2 rounded border ctgm-surface font-mono-data"
-                    />
-                    <select
-                      value={editingPhoto.category}
-                      onChange={(e) => setEditingPhoto({ ...editingPhoto, category: e.target.value })}
-                      className="px-3 py-2 rounded border ctgm-surface"
-                    >
-                      {MEDIA_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </select>
-                    <select
-                      value={editingPhoto.album_id || ''}
-                      onChange={(e) => setEditingPhoto({ ...editingPhoto, album_id: e.target.value || null })}
-                      className="px-3 py-2 rounded border ctgm-surface"
-                    >
-                      <option value="">No Album (Ungrouped)</option>
-                      {mediaAlbums.map((alb) => (
-                        <option key={alb.id} value={alb.id}>{alb.title}</option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      placeholder="Description / Caption"
-                      value={editingPhoto.caption || ''}
-                      onChange={(e) => setEditingPhoto({ ...editingPhoto, caption: e.target.value })}
-                      className="sm:col-span-2 px-3 py-2 rounded border ctgm-surface"
-                    />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" /> {replacingPhoto ? 'Replacing...' : 'Replace Image File'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = '';
-                        if (!f) return;
-                        setReplacingPhoto(true);
-                        const up = await uploadFileToMediaStorage(f, 'media-gallery');
-                        setReplacingPhoto(false);
-                        if (up.ok) setEditingPhoto((p) => (p ? { ...p, media_url: up.url } : null));
-                        else onSaved(`Error: ${up.error}`);
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                  <button type="submit" disabled={replacingPhoto} className="px-4 py-1.5 rounded ctgm-btn-primary font-semibold cursor-pointer">
-                    Save Photo Changes
-                  </button>
-                  <button type="button" onClick={() => setEditingPhoto(null)} className="px-4 py-1.5 rounded border ctgm-surface cursor-pointer">
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredPhotos.map((ph) => {
-                const checked = selectedPhotoIds.includes(ph.id);
+                const checked = selectedItemIds.includes(ph.id);
                 const albName = mediaAlbums.find((a) => a.id === ph.album_id)?.title;
+                const dlAllowed = ph.allow_download !== false;
                 return (
                   <div key={ph.id} className="ctgm-surface-alt border rounded overflow-hidden flex flex-col">
                     <div className="relative">
@@ -894,13 +1121,13 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                           ph.is_published ? 'bg-emerald-600 text-white' : 'bg-amber-600 text-white'
                         }`}
                       >
-                        {ph.is_published ? 'Published' : 'Private'}
+                        {ph.visibility === 'members_only' ? 'Members' : ph.is_published ? 'Published' : 'Private'}
                       </span>
                       {canManageMedia && (
                         <button
                           type="button"
                           onClick={() =>
-                            setSelectedPhotoIds((prev) =>
+                            setSelectedItemIds((prev) =>
                               checked ? prev.filter((id) => id !== ph.id) : [...prev, ph.id]
                             )
                           }
@@ -915,22 +1142,32 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                         {ph.media_date} · {albName || ph.category}
                       </div>
                       <div className="font-semibold truncate">{ph.title}</div>
-                      {ph.caption && <p className="ctgm-muted line-clamp-2">{ph.caption}</p>}
+                      <div className="text-[11px] ctgm-muted">
+                        Downloads: <strong>{dlAllowed ? 'Allowed' : 'Disabled'}</strong>
+                      </div>
                     </div>
                     {canManageMedia && (
                       <div className="px-3 pb-3 flex flex-wrap gap-1.5">
                         <button
                           type="button"
-                          onClick={() => toggleSinglePhotoPublish(ph)}
-                          className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          onClick={() => toggleSingleItemPublish(ph)}
+                          className="px-2 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
                           {ph.is_published ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                           {ph.is_published ? 'Unpublish' : 'Publish'}
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditingPhoto({ ...ph })}
-                          className="px-2.5 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
+                          onClick={() => toggleSingleDownload(ph)}
+                          className="px-2 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {dlAllowed ? <Download className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                          {dlAllowed ? 'Disable DL' : 'Allow DL'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingItem({ ...ph })}
+                          className="px-2 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
                         >
                           Edit
                         </button>
@@ -962,9 +1199,330 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
             )}
           </div>
         </div>
-      ) : (
+      )}
+
+      {/* TAB 2: DIRECT VIDEO UPLOADS, COMPRESSION & DOWNLOAD CONTROLS */}
+      {subTab === 'videos' && (
+        <div className="space-y-6">
+          <div className="ctgm-surface-alt border rounded p-3.5 text-xs">
+            <strong>Direct Video Upload &amp; Automatic Compression:</strong> Videos upload straight to Cloudinary (up to 150 MB per video, bypassing serverless payload timeouts) and automatically generate compressed H.264/AAC MP4 streams (`360p`, `480p`, `720p`, `1080p` without upscaling low-res sources) plus video thumbnails.
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <form onSubmit={handleDirectVideoUpload} className="ctgm-surface border rounded p-6 space-y-3">
+              <h2 className="font-serif-editorial text-2xl font-semibold flex items-center gap-2">
+                <Film className="w-5 h-5" /> Upload Videos (MP4, MOV, WebM)
+              </h2>
+
+              <input
+                type="text"
+                placeholder="Video Title (uses file name if multiple or left blank)"
+                value={videoFormMeta.title}
+                onChange={(e) => setVideoFormMeta({ ...videoFormMeta, title: e.target.value })}
+                className="w-full px-3 py-2 rounded border ctgm-surface"
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={videoFormMeta.category}
+                  onChange={(e) => setVideoFormMeta({ ...videoFormMeta, category: e.target.value })}
+                  className="px-3 py-2 rounded border ctgm-surface"
+                >
+                  {MEDIA_CATEGORIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={videoFormMeta.media_date}
+                  onChange={(e) => setVideoFormMeta({ ...videoFormMeta, media_date: e.target.value })}
+                  className="px-3 py-2 rounded border ctgm-surface font-mono-data"
+                />
+                <select
+                  value={videoFormMeta.visibility}
+                  onChange={(e) =>
+                    setVideoFormMeta({ ...videoFormMeta, visibility: e.target.value as MediaVisibilityStatus })
+                  }
+                  className="px-3 py-2 rounded border ctgm-surface"
+                >
+                  {(Object.keys(VISIBILITY_LABELS) as MediaVisibilityStatus[]).map((v) => (
+                    <option key={v} value={v}>{VISIBILITY_LABELS[v]}</option>
+                  ))}
+                </select>
+              </div>
+
+              <textarea
+                rows={2}
+                placeholder="Video description..."
+                value={videoFormMeta.caption}
+                onChange={(e) => setVideoFormMeta({ ...videoFormMeta, caption: e.target.value })}
+                className="w-full px-3 py-2 rounded border ctgm-surface"
+              />
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  {uploadingCustomThumb
+                    ? 'Uploading Thumbnail...'
+                    : videoFormMeta.thumbnail_url
+                    ? 'Custom Thumbnail Ready'
+                    : 'Optional Custom Thumbnail'}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!f) return;
+                      setUploadingCustomThumb(true);
+                      const up = await uploadFileToMediaStorage(f, 'media-gallery');
+                      setUploadingCustomThumb(false);
+                      if (up.ok) setVideoFormMeta((p) => ({ ...p, thumbnail_url: up.url }));
+                      else onSaved(`Error: ${up.error}`);
+                    }}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={videoFormMeta.allow_download}
+                    onChange={(e) => setVideoFormMeta({ ...videoFormMeta, allow_download: e.target.checked })}
+                  />
+                  <span>Enable Video Download Button</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded border ctgm-surface-alt font-semibold cursor-pointer">
+                  <Upload className="w-4 h-4" />
+                  {videoFiles.length > 0
+                    ? `${videoFiles.length} Video(s) Selected`
+                    : 'Choose Video File(s) (MP4, MOV, WebM)'}
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v"
+                    multiple
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files || []);
+                      e.target.value = '';
+                      setVideoFiles(files);
+                    }}
+                    className="hidden"
+                  />
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={Boolean(videoUploadStatus) || videoFiles.length === 0}
+                  className="px-5 py-2.5 rounded ctgm-btn-accent font-semibold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                >
+                  {videoUploadStatus ? 'Uploading...' : 'Upload & Compress Video'}
+                </button>
+              </div>
+
+              {videoUploadStatus && (
+                <div className="ctgm-surface-alt border rounded p-3 space-y-1.5">
+                  <div className="font-semibold">{videoUploadStatus}</div>
+                  {videoUploadPct !== null && (
+                    <div className="w-full h-2.5 rounded bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full transition-all"
+                        style={{ width: `${videoUploadPct}%`, backgroundColor: 'var(--ctgm-accent)' }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+
+            {/* Alternative: External YouTube / Facebook Link */}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const res = await fetch('/api/admin/resource', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    table: 'media_gallery',
+                    payload: {
+                      ...videoLinkForm,
+                      media_type: 'video',
+                      visibility: 'published',
+                      is_published: true,
+                      allow_download: false,
+                    },
+                  }),
+                });
+                if (res.ok) {
+                  setVideoLinkForm({
+                    title: '',
+                    category: 'Conferences',
+                    media_url: '',
+                    platform: 'YouTube',
+                    caption: '',
+                    media_date: today,
+                  });
+                  await refresh();
+                  onSaved('External video link added.');
+                } else {
+                  await reportError(res, 'Could not add video link.');
+                }
+              }}
+              className="ctgm-surface border rounded p-6 space-y-3 h-fit"
+            >
+              <h2 className="font-serif-editorial text-2xl font-semibold">Alternative: External Video Link</h2>
+              <p className="ctgm-muted">
+                Link an official YouTube or Facebook broadcast if hosted externally.
+              </p>
+              <input
+                type="text"
+                required
+                placeholder="Video Title"
+                value={videoLinkForm.title}
+                onChange={(e) => setVideoLinkForm({ ...videoLinkForm, title: e.target.value })}
+                className="w-full px-3 py-2 rounded border ctgm-surface"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={videoLinkForm.category}
+                  onChange={(e) => setVideoLinkForm({ ...videoLinkForm, category: e.target.value })}
+                  className="px-3 py-2 rounded border ctgm-surface"
+                >
+                  {MEDIA_CATEGORIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Platform (YouTube)"
+                  value={videoLinkForm.platform}
+                  onChange={(e) => setVideoLinkForm({ ...videoLinkForm, platform: e.target.value })}
+                  className="px-3 py-2 rounded border ctgm-surface"
+                />
+                <input
+                  type="date"
+                  value={videoLinkForm.media_date}
+                  onChange={(e) => setVideoLinkForm({ ...videoLinkForm, media_date: e.target.value })}
+                  className="px-3 py-2 rounded border ctgm-surface font-mono-data"
+                />
+              </div>
+              <input
+                type="url"
+                required
+                placeholder="YouTube or Facebook Video URL"
+                value={videoLinkForm.media_url}
+                onChange={(e) => setVideoLinkForm({ ...videoLinkForm, media_url: e.target.value })}
+                className="w-full px-3 py-2 rounded border ctgm-surface"
+              />
+              <button type="submit" className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
+                Save External Video Link
+              </button>
+            </form>
+          </div>
+
+          {/* Video List with Previews, Compression & Download Permissions */}
+          <div className="ctgm-surface border rounded p-6 space-y-4">
+            <h3 className="font-serif-editorial text-xl font-semibold">
+              Manage Uploaded Videos &amp; Permissions ({videoItems.length})
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {videoItems.map((vid) => {
+                const isDirect = vid.media_url.includes('res.cloudinary.com') || /\.(mp4|mov|webm|m4v)(\?|$)/i.test(vid.media_url);
+                const compressedUrl = buildVideoVariantsForMetadata(vid.media_url, vid.height).compressed || vid.media_url;
+                const thumb =
+                  optimizeCloudinaryUrl(vid.thumbnail_url, { width: 640 }) ||
+                  getCloudinaryVideoThumbnailUrl(vid.media_url, 640);
+                const dlAllowed = vid.allow_download !== false;
+                return (
+                  <div key={vid.id} className="ctgm-surface-alt border rounded p-4 space-y-2.5">
+                    {isDirect && (
+                      <video
+                        src={compressedUrl}
+                        poster={thumb || undefined}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-44 bg-black rounded border"
+                      />
+                    )}
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-mono-data text-[10px] ctgm-muted">
+                          {vid.media_date} · {vid.category} · {vid.platform || 'Video'}
+                        </div>
+                        <div className="font-semibold text-sm">{vid.title}</div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                          vid.is_published ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {vid.visibility || (vid.is_published ? 'published' : 'unpublished')}
+                      </span>
+                    </div>
+                    {vid.compression_summary && (
+                      <div className="text-[11px] text-emerald-800 font-medium">{vid.compression_summary}</div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleSingleItemPublish(vid)}
+                        className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {vid.is_published ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                        {vid.is_published ? 'Unpublish' : 'Publish'}
+                      </button>
+                      {isDirect && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSingleDownload(vid)}
+                          className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {dlAllowed ? <Download className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                          {dlAllowed ? 'Disable DL' : 'Allow DL'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setEditingItem({ ...vid })}
+                        className="px-2.5 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
+                      >
+                        Edit / Thumbnail
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await fetch(`/api/admin/resource?table=media_gallery&id=${vid.id}`, {
+                            method: 'DELETE',
+                          });
+                          if (res.ok) {
+                            await refresh();
+                            onSaved('Video deleted.');
+                          } else {
+                            await reportError(res, 'Could not delete video.');
+                          }
+                        }}
+                        className="ml-auto text-red-600 px-2 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {videoItems.length === 0 && (
+              <p className="ctgm-muted text-center py-4">No videos uploaded yet.</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: SERMONS LIBRARY MANAGEMENT */}
+      {subTab === 'sermons' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Publish / Edit Sermon */}
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -975,7 +1533,15 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                 body: JSON.stringify({ table: 'sermons', id: editingSermonId, payload: serForm }),
               });
               if (res.ok) {
-                setSerForm({ ...serForm, title: '', bible_reference: '', description: '', youtube_url: '', facebook_url: '', sermon_notes: '' });
+                setSerForm({
+                  ...serForm,
+                  title: '',
+                  bible_reference: '',
+                  description: '',
+                  youtube_url: '',
+                  facebook_url: '',
+                  sermon_notes: '',
+                });
                 setEditingSermonId(null);
                 await refresh();
                 onSaved(editingSermonId ? 'Sermon updated.' : 'Sermon published.');
@@ -994,7 +1560,15 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   type="button"
                   onClick={() => {
                     setEditingSermonId(null);
-                    setSerForm({ ...serForm, title: '', bible_reference: '', description: '', youtube_url: '', facebook_url: '', sermon_notes: '' });
+                    setSerForm({
+                      ...serForm,
+                      title: '',
+                      bible_reference: '',
+                      description: '',
+                      youtube_url: '',
+                      facebook_url: '',
+                      sermon_notes: '',
+                    });
                   }}
                   className="underline cursor-pointer"
                 >
@@ -1002,103 +1576,111 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                 </button>
               )}
             </div>
-            <input type="text" required placeholder="Sermon Title" value={serForm.title} onChange={(e) => setSerForm({ ...serForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <input
+              type="text"
+              required
+              placeholder="Sermon Title"
+              value={serForm.title}
+              onChange={(e) => setSerForm({ ...serForm, title: e.target.value })}
+              className="w-full px-3 py-2 rounded border ctgm-surface"
+            />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input type="text" required placeholder="Preacher" value={serForm.preacher} onChange={(e) => setSerForm({ ...serForm, preacher: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-              <input type="date" value={serForm.sermon_date} onChange={(e) => setSerForm({ ...serForm, sermon_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
-              <input type="text" placeholder="Bible Ref" value={serForm.bible_reference} onChange={(e) => setSerForm({ ...serForm, bible_reference: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
+              <input
+                type="text"
+                required
+                placeholder="Preacher"
+                value={serForm.preacher}
+                onChange={(e) => setSerForm({ ...serForm, preacher: e.target.value })}
+                className="px-3 py-2 rounded border ctgm-surface"
+              />
+              <input
+                type="date"
+                value={serForm.sermon_date}
+                onChange={(e) => setSerForm({ ...serForm, sermon_date: e.target.value })}
+                className="px-3 py-2 rounded border ctgm-surface font-mono-data"
+              />
+              <input
+                type="text"
+                placeholder="Bible Ref"
+                value={serForm.bible_reference}
+                onChange={(e) => setSerForm({ ...serForm, bible_reference: e.target.value })}
+                className="px-3 py-2 rounded border ctgm-surface"
+              />
             </div>
-            <input type="url" placeholder="YouTube Link" value={serForm.youtube_url} onChange={(e) => setSerForm({ ...serForm, youtube_url: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-            <input type="url" placeholder="Facebook Link" value={serForm.facebook_url} onChange={(e) => setSerForm({ ...serForm, facebook_url: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-            <textarea rows={2} placeholder="Description / Sermon Notes" value={serForm.description} onChange={(e) => setSerForm({ ...serForm, description: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <input
+              type="url"
+              placeholder="YouTube Link"
+              value={serForm.youtube_url}
+              onChange={(e) => setSerForm({ ...serForm, youtube_url: e.target.value })}
+              className="w-full px-3 py-2 rounded border ctgm-surface"
+            />
+            <input
+              type="url"
+              placeholder="Facebook Link"
+              value={serForm.facebook_url}
+              onChange={(e) => setSerForm({ ...serForm, facebook_url: e.target.value })}
+              className="w-full px-3 py-2 rounded border ctgm-surface"
+            />
+            <textarea
+              rows={2}
+              placeholder="Description / Sermon Notes"
+              value={serForm.description}
+              onChange={(e) => setSerForm({ ...serForm, description: e.target.value })}
+              className="w-full px-3 py-2 rounded border ctgm-surface"
+            />
             <button type="submit" className="px-4 py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
               {editingSermonId ? 'Save Sermon Changes' : 'Publish Sermon'}
             </button>
           </form>
 
-          {/* Video Link + Recent Sermons */}
-          <div className="space-y-6">
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const res = await fetch('/api/admin/resource', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    table: 'media_gallery',
-                    payload: { ...videoForm, media_type: 'video', is_published: true },
-                  }),
-                });
-                if (res.ok) {
-                  setVideoForm({ title: '', category: 'Conferences', media_url: '', platform: 'YouTube', caption: '', media_date: today });
-                  await refresh();
-                  onSaved('Video link added.');
-                } else {
-                  await reportError(res, 'Could not add video link.');
-                }
-              }}
-              className="ctgm-surface border rounded p-6 space-y-2.5"
-            >
-              <h2 className="font-serif-editorial text-2xl font-semibold">Add Official Video Link ({videoItems.length})</h2>
-              <input type="text" required placeholder="Video Title" value={videoForm.title} onChange={(e) => setVideoForm({ ...videoForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select value={videoForm.category} onChange={(e) => setVideoForm({ ...videoForm, category: e.target.value })} className="px-3 py-2 rounded border ctgm-surface">
-                  {MEDIA_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
-                </select>
-                <input type="text" placeholder="Platform (YouTube)" value={videoForm.platform} onChange={(e) => setVideoForm({ ...videoForm, platform: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-                <input type="date" value={videoForm.media_date} onChange={(e) => setVideoForm({ ...videoForm, media_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
-              </div>
-              <input type="url" required placeholder="YouTube or Facebook Video URL" value={videoForm.media_url} onChange={(e) => setVideoForm({ ...videoForm, media_url: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-              <button type="submit" className="px-4 py-2 rounded ctgm-btn-accent font-semibold cursor-pointer">Save Video Link</button>
-            </form>
-
-            {canRectify && (
-              <div className="ctgm-surface border rounded p-5 space-y-2 max-h-80 overflow-y-auto">
-                <h3 className="font-serif-editorial text-lg font-semibold">Manage Sermons</h3>
-                {sermons.slice(0, 15).map((s: SermonItem) => (
-                  <div key={s.id} className="ctgm-surface-alt border rounded p-2.5 flex justify-between items-center gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold truncate">{s.title}</div>
-                      <div className="ctgm-muted font-mono-data">{s.sermon_date} · {s.preacher}</div>
-                    </div>
-                    <div className="flex gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSermonId(s.id);
-                          setSerForm({
-                            title: s.title,
-                            preacher: s.preacher,
-                            sermon_date: s.sermon_date,
-                            bible_reference: s.bible_reference || '',
-                            description: s.description || '',
-                            youtube_url: s.youtube_url || '',
-                            facebook_url: s.facebook_url || '',
-                            audio_url: s.audio_url || '',
-                            sermon_notes: s.sermon_notes || '',
-                            category: s.category || 'General',
-                          });
-                        }}
-                        className="underline cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const res = await fetch(`/api/admin/resource?table=sermons&id=${s.id}`, { method: 'DELETE' });
-                          if (res.ok) await refresh();
-                        }}
-                        className="text-red-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+          {canManageMedia && (
+            <div className="ctgm-surface border rounded p-5 space-y-2 max-h-96 overflow-y-auto">
+              <h3 className="font-serif-editorial text-lg font-semibold">Manage Sermons</h3>
+              {sermons.slice(0, 20).map((s: SermonItem) => (
+                <div key={s.id} className="ctgm-surface-alt border rounded p-2.5 flex justify-between items-center gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{s.title}</div>
+                    <div className="ctgm-muted font-mono-data">
+                      {s.sermon_date} · {s.preacher}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSermonId(s.id);
+                        setSerForm({
+                          title: s.title,
+                          preacher: s.preacher,
+                          sermon_date: s.sermon_date,
+                          bible_reference: s.bible_reference || '',
+                          description: s.description || '',
+                          youtube_url: s.youtube_url || '',
+                          facebook_url: s.facebook_url || '',
+                          audio_url: s.audio_url || '',
+                          sermon_notes: s.sermon_notes || '',
+                          category: s.category || 'General',
+                        });
+                      }}
+                      className="underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(`/api/admin/resource?table=sermons&id=${s.id}`, { method: 'DELETE' });
+                        if (res.ok) await refresh();
+                      }}
+                      className="text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -32,8 +32,9 @@ export function SiteFooter() {
           <ul className="space-y-1.5 text-xs text-slate-400">
             <li><Link href="/scriptures" className="hover:text-white">Daily Scriptures</Link></li>
             <li><Link href="/events" className="hover:text-white">Events & Meetings</Link></li>
-            <li><Link href="/ministry" className="hover:text-white">Leadership &amp; Attendance</Link></li>
-            <li><Link href="/media" className="hover:text-white">Sermons & Media</Link></li>
+            <li><Link href="/sermons" className="hover:text-white">Sermons &amp; Updates</Link></li>
+            <li><Link href="/media" className="hover:text-white">Photos &amp; Video Media</Link></li>
+            <li><Link href="/ministry" className="hover:text-white">Leadership &amp; Ministry</Link></li>
             <li><Link href="/giving" className="hover:text-white">Stewardship & Giving</Link></li>
             <li><Link href="/studio" className="hover:text-white text-[#C6A464]">Private Leadership Portal</Link></li>
           </ul>

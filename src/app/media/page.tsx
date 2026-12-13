@@ -1,12 +1,28 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { Search, ExternalLink, X, BookmarkPlus, FolderOpen, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import React, { useState } from 'react';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  Film,
+  FolderOpen,
+  Image as ImageIcon,
+  Lock,
+  X,
+} from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
-import { CommentsSection } from '@/components/CommentsSection';
-import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
+import {
+  buildVideoVariantsForMetadata,
+  getCloudinaryVideoThumbnailUrl,
+  optimizeCloudinaryUrl,
+} from '@/lib/cloudinary-url';
+import type { MediaGalleryItem } from '@/lib/types';
 
 const MEDIA_CATEGORIES = [
   'All',
@@ -14,6 +30,7 @@ const MEDIA_CATEGORIES = [
   'Evangelism',
   'Baptisms',
   'Prayer meetings',
+  'Projects',
   'Church activities',
 ];
 
@@ -32,31 +49,20 @@ function getYouTubeEmbedUrl(url: string): string | null {
   }
 }
 
+function formatFileSize(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
 export default function MediaPage() {
-  const { sermons, mediaAlbums, media, updates, organization, user } = usePortal();
-  const [tab, setTab] = useState<'sermons' | 'photos' | 'videos' | 'updates'>('sermons');
-  const [sermonSearch, setSermonSearch] = useState('');
-  const [sermonCat, setSermonCat] = useState('All');
+  const { mediaAlbums, media, organization } = usePortal();
+  const [tab, setTab] = useState<'photos' | 'videos'>('photos');
   const [photoCat, setPhotoCat] = useState('All');
+  const [videoCat, setVideoCat] = useState('All');
   const [openAlbumId, setOpenAlbumId] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
-  const [noteNotice, setNoteNotice] = useState('');
-
-  const sermonCategories = useMemo(
-    () => ['All', ...Array.from(new Set(sermons.map((s) => s.category).filter(Boolean)))],
-    [sermons]
-  );
-
-  const filteredSermons = sermons.filter((s) => {
-    const matchCat = sermonCat === 'All' || s.category === sermonCat;
-    const q = sermonSearch.trim().toLowerCase();
-    const matchQ =
-      !q ||
-      s.title.toLowerCase().includes(q) ||
-      s.preacher.toLowerCase().includes(q) ||
-      (s.bible_reference || '').toLowerCase().includes(q);
-    return matchCat && matchQ;
-  });
+  const [videoQualities, setVideoQualities] = useState<Record<string, '360p' | '480p' | '720p' | '1080p'>>({});
 
   const publishedAlbums = mediaAlbums.filter(
     (a) => a.is_published && (photoCat === 'All' || a.category === photoCat)
@@ -73,26 +79,37 @@ export default function MediaPage() {
   const activeAlbum = publishedAlbums.find((a) => a.id === openAlbumId) || null;
   const photos = activeAlbum
     ? publishedPhotos.filter((p) => p.album_id === activeAlbum.id)
-    : publishedPhotos.filter((p) => (photoCat === 'All' || p.category === photoCat));
-  const videos = media.filter((m) => m.media_type === 'video');
+    : publishedPhotos.filter((p) => photoCat === 'All' || p.category === photoCat);
 
-  const saveSermonToNotes = async (s: (typeof sermons)[number]) => {
-    if (!user) {
-      setNoteNotice('Sign in to save sermon notes to your private My Notes.');
-      return;
+  const videos = media.filter(
+    (m) =>
+      m.media_type === 'video' &&
+      m.is_published === true &&
+      (videoCat === 'All' || m.category === videoCat)
+  );
+
+  const renderPhotoDownloadButton = (item: MediaGalleryItem, compact = false) => {
+    if (item.allow_download === false) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] ctgm-muted">
+          <Lock className="w-3 h-3" /> Viewing Only
+        </span>
+      );
     }
-    const res = await fetch('/api/public/engage', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        kind: 'note',
-        title: `Sermon: ${s.title}`,
-        scripture_reference: s.bible_reference || '',
-        category: 'Sermon Notes',
-        content: `Preacher: ${s.preacher}\nDate: ${s.sermon_date}\n\n${s.description || ''}\n\n${s.sermon_notes || ''}`,
-      }),
-    });
-    setNoteNotice(res.ok ? `Saved "${s.title}" to My Notes.` : 'Unable to save note.');
+    return (
+      <a
+        href={`/api/media/download?id=${encodeURIComponent(item.id)}`}
+        download
+        onClick={(e) => e.stopPropagation()}
+        className={`inline-flex items-center gap-1.5 rounded font-semibold transition cursor-pointer ${
+          compact
+            ? 'px-2.5 py-1 text-[11px] ctgm-btn-primary'
+            : 'px-3.5 py-2 text-xs ctgm-btn-accent'
+        }`}
+      >
+        <Download className="w-3.5 h-3.5" /> Download Photo
+      </a>
+    );
   };
 
   return (
@@ -100,29 +117,40 @@ export default function MediaPage() {
       <SiteHeader />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-10 space-y-8">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b pb-6" style={{ borderColor: 'var(--ctgm-border)' }}>
+        <div
+          className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b pb-6"
+          style={{ borderColor: 'var(--ctgm-border)' }}
+        >
           <div>
             <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-              Word, Media & Official Channels
+              Photos, Albums &amp; Compressed Video Library
             </div>
             <h1 className="font-serif-editorial text-3xl sm:text-4xl font-semibold mt-1">
-              Sermons, Media Gallery & Ministry Updates
+              CTGM Media Gallery
             </h1>
           </div>
 
           <div className="flex flex-wrap gap-2 text-xs">
+            <Link href="/sermons" className="px-3 py-1.5 rounded border ctgm-surface font-semibold hover:underline">
+              Open Sermons &amp; Teachings
+            </Link>
             {organization.social_links.youtube && (
-              <a href={organization.social_links.youtube} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded border ctgm-surface font-semibold hover:underline">
+              <a
+                href={organization.social_links.youtube}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 rounded border ctgm-surface font-semibold hover:underline"
+              >
                 YouTube Channel
               </a>
             )}
-            {organization.social_links.facebook && (
-              <a href={organization.social_links.facebook} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded border ctgm-surface font-semibold hover:underline">
-                Facebook Page
-              </a>
-            )}
             {organization.social_links.whatsapp_channel && (
-              <a href={organization.social_links.whatsapp_channel} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded ctgm-btn-accent font-semibold">
+              <a
+                href={organization.social_links.whatsapp_channel}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 rounded ctgm-btn-accent font-semibold"
+              >
                 Join WhatsApp Channel
               </a>
             )}
@@ -130,115 +158,27 @@ export default function MediaPage() {
         </div>
 
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
-          {[
-            { id: 'sermons', label: `Sermons (${sermons.length})` },
-            { id: 'photos', label: 'Photo Gallery' },
-            { id: 'videos', label: `Videos (${videos.length})` },
-            { id: 'updates', label: `Updates & Notices (${updates.length})` },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`px-4 py-2 rounded border cursor-pointer ${
-                tab === t.id ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => setTab('photos')}
+            className={`px-4 py-2 rounded border inline-flex items-center gap-1.5 cursor-pointer ${
+              tab === 'photos' ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+            }`}
+          >
+            <ImageIcon className="w-3.5 h-3.5" /> Photo Gallery ({publishedPhotos.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('videos')}
+            className={`px-4 py-2 rounded border inline-flex items-center gap-1.5 cursor-pointer ${
+              tab === 'videos' ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+            }`}
+          >
+            <Film className="w-3.5 h-3.5" /> Video Library ({videos.length})
+          </button>
         </div>
 
-        {noteNotice && <div className="p-3 rounded border ctgm-surface-alt text-xs">{noteNotice}</div>}
-
-        {/* SERMONS */}
-        {tab === 'sermons' && (
-          <section className="space-y-5">
-            <div className="flex flex-col sm:flex-row gap-3 justify-between">
-              <div className="relative flex-1 max-w-md">
-                <Search className="w-4 h-4 absolute left-3 top-2.5 ctgm-muted" />
-                <input
-                  type="text"
-                  value={sermonSearch}
-                  onChange={(e) => setSermonSearch(e.target.value)}
-                  placeholder="Search sermon title, preacher, or scripture..."
-                  className="w-full pl-9 pr-3 py-2 rounded border ctgm-surface text-xs"
-                />
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {sermonCategories.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setSermonCat(c)}
-                    className={`px-3 py-1.5 rounded border text-xs font-semibold cursor-pointer ${
-                      sermonCat === c ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
-                    }`}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-6">
-              {filteredSermons.map((s) => (
-                <article key={s.id} className="ctgm-surface border rounded p-6 space-y-4">
-                  <div className="flex flex-wrap justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-mono-data ctgm-muted">
-                        {s.sermon_date} · {s.category} {s.bible_reference ? `· ${s.bible_reference}` : ''}
-                      </div>
-                      <h2 className="font-serif-editorial text-2xl font-semibold mt-0.5">{s.title}</h2>
-                      <div className="text-xs ctgm-muted">Preacher: {s.preacher}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => saveSermonToNotes(s)}
-                      className="px-3 py-1.5 rounded border ctgm-surface-alt text-xs font-semibold inline-flex items-center gap-1.5 h-fit cursor-pointer"
-                    >
-                      <BookmarkPlus className="w-3.5 h-3.5" /> Save to My Notes
-                    </button>
-                  </div>
-
-                  {s.description && <p className="text-sm leading-relaxed">{s.description}</p>}
-                  {s.sermon_notes && (
-                    <div className="ctgm-surface-alt border rounded p-4 text-xs whitespace-pre-line">
-                      {s.sermon_notes}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap gap-3 text-xs">
-                    {s.youtube_url && (
-                      <a href={s.youtube_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline font-semibold">
-                        Watch on YouTube <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                    {s.facebook_url && (
-                      <a href={s.facebook_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline font-semibold">
-                        Watch on Facebook <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                    {s.audio_url && (
-                      <a href={s.audio_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline font-semibold">
-                        Listen Audio <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-
-                  <CommentsSection targetType="sermon" targetId={s.id} />
-                </article>
-              ))}
-              {filteredSermons.length === 0 && (
-                <div className="ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
-                  No sermons published yet. Administrators can publish sermons in Leadership Studio.
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* PHOTO GALLERY (PUBLISHED ALBUMS & PHOTOS ONLY) */}
+        {/* PHOTO GALLERY */}
         {tab === 'photos' && (
           <section className="space-y-6">
             {!activeAlbum ? (
@@ -273,15 +213,24 @@ export default function MediaPage() {
                             className="text-left ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
                           >
                             {cover ? (
-                              <img src={optimizeCloudinaryUrl(cover, { width: 800 })} alt={alb.title} className="w-full h-52 object-cover" />
+                              <img
+                                src={optimizeCloudinaryUrl(cover, { width: 800 })}
+                                alt={alb.title}
+                                className="w-full h-52 object-cover"
+                              />
                             ) : (
                               <div className="w-full h-52 ctgm-surface-alt flex items-center justify-center ctgm-muted text-xs">
                                 <FolderOpen className="w-6 h-6 mr-2" /> Photo Album
                               </div>
                             )}
                             <div className="p-4 space-y-1">
-                              <div className="flex justify-between items-center text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ctgm-secondary)' }}>
-                                <span>{alb.category} · {alb.album_date}</span>
+                              <div
+                                className="flex justify-between items-center text-[11px] font-semibold uppercase tracking-wider"
+                                style={{ color: 'var(--ctgm-secondary)' }}
+                              >
+                                <span>
+                                  {alb.category} · {alb.album_date}
+                                </span>
                                 <span className="font-mono-data">{albPhotos.length} photos</span>
                               </div>
                               <div className="font-serif-editorial text-xl font-semibold">{alb.title}</div>
@@ -305,15 +254,36 @@ export default function MediaPage() {
                           <div
                             key={p.id}
                             onClick={() => setLightboxIdx(idx)}
-                            className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
+                            className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition flex flex-col justify-between"
                           >
-                            <img src={optimizeCloudinaryUrl(p.media_url, { width: 800 })} alt={p.title} className="w-full h-56 object-cover" />
-                            <div className="p-4 space-y-1">
-                              <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ctgm-secondary)' }}>
-                                {p.category} · {p.media_date}
+                            <div>
+                              <img
+                                src={optimizeCloudinaryUrl(p.media_url, { width: 800 })}
+                                alt={p.title}
+                                className="w-full h-56 object-cover"
+                              />
+                              <div className="p-4 space-y-1">
+                                <div
+                                  className="flex justify-between items-center text-[11px] font-semibold uppercase tracking-wider"
+                                  style={{ color: 'var(--ctgm-secondary)' }}
+                                >
+                                  <span>
+                                    {p.category} · {p.media_date}
+                                  </span>
+                                  {p.visibility === 'members_only' && (
+                                    <span className="px-1.5 py-0.5 rounded ctgm-surface-alt text-[10px]">Members</span>
+                                  )}
+                                </div>
+                                <div className="font-semibold text-sm">{p.title}</div>
+                                {p.caption && <p className="text-xs ctgm-muted">{p.caption}</p>}
                               </div>
-                              <div className="font-semibold text-sm">{p.title}</div>
-                              {p.caption && <p className="text-xs ctgm-muted">{p.caption}</p>}
+                            </div>
+                            <div
+                              className="px-4 py-3 border-t flex items-center justify-between gap-2"
+                              style={{ borderColor: 'var(--ctgm-border)' }}
+                            >
+                              <span className="text-[11px] ctgm-muted">Click photo to zoom</span>
+                              {renderPhotoDownloadButton(p, true)}
                             </div>
                           </div>
                         ))}
@@ -328,7 +298,10 @@ export default function MediaPage() {
               </>
             ) : (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--ctgm-border)' }}>
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 border-b pb-4"
+                  style={{ borderColor: 'var(--ctgm-border)' }}
+                >
                   <div>
                     <button
                       type="button"
@@ -351,12 +324,25 @@ export default function MediaPage() {
                       <div
                         key={p.id}
                         onClick={() => setLightboxIdx(idx)}
-                        className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
+                        className="ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition flex flex-col justify-between"
                       >
-                        <img src={optimizeCloudinaryUrl(p.media_url, { width: 800 })} alt={p.title} className="w-full h-56 object-cover" />
-                        <div className="p-4 space-y-1">
-                          <div className="font-semibold text-sm">{p.title}</div>
-                          {p.caption && <p className="text-xs ctgm-muted">{p.caption}</p>}
+                        <div>
+                          <img
+                            src={optimizeCloudinaryUrl(p.media_url, { width: 800 })}
+                            alt={p.title}
+                            className="w-full h-56 object-cover"
+                          />
+                          <div className="p-4 space-y-1">
+                            <div className="font-semibold text-sm">{p.title}</div>
+                            {p.caption && <p className="text-xs ctgm-muted">{p.caption}</p>}
+                          </div>
+                        </div>
+                        <div
+                          className="px-4 py-3 border-t flex items-center justify-between gap-2"
+                          style={{ borderColor: 'var(--ctgm-border)' }}
+                        >
+                          <span className="text-[11px] ctgm-muted">Click to view full size</span>
+                          {renderPhotoDownloadButton(p, true)}
                         </div>
                       </div>
                     ))}
@@ -373,65 +359,148 @@ export default function MediaPage() {
 
         {/* VIDEOS */}
         {tab === 'videos' && (
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {videos.length > 0 ? (
-              videos.map((v) => {
-                const ytEmbed = getYouTubeEmbedUrl(v.media_url);
-                return (
-                  <div key={v.id} className="ctgm-surface border rounded overflow-hidden p-5 space-y-3">
-                    {ytEmbed ? (
-                      <div className="aspect-video rounded overflow-hidden bg-black">
-                        <iframe
-                          src={ytEmbed}
-                          title={v.title}
-                          className="w-full h-full"
-                          allowFullScreen
-                        />
-                      </div>
-                    ) : null}
-                    <div className="text-xs font-mono-data ctgm-muted">
-                      {v.platform || 'Video'} · {v.category} · {v.media_date}
-                    </div>
-                    <h3 className="font-serif-editorial text-xl font-semibold">{v.title}</h3>
-                    {v.caption && <p className="text-xs ctgm-muted">{v.caption}</p>}
-                    <a
-                      href={v.media_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold underline"
-                    >
-                      Open on {v.platform || 'Platform'} <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="md:col-span-2 ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
-                No videos linked yet. Add official YouTube and Facebook video links in Leadership Studio.
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* UPDATES */}
-        {tab === 'updates' && (
           <section className="space-y-6">
-            {updates.length > 0 ? (
-              updates.map((u) => (
-                <article key={u.id} className="ctgm-surface border rounded p-6 space-y-3">
-                  <div className="text-xs uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-                    {u.category} · {new Date(u.publish_at).toLocaleDateString()}
-                  </div>
-                  <h2 className="font-serif-editorial text-2xl font-semibold">{u.title}</h2>
-                  <p className="text-sm leading-relaxed whitespace-pre-line">{u.body}</p>
-                  <CommentsSection targetType="update" targetId={u.id} />
-                </article>
-              ))
-            ) : (
-              <div className="ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
-                No ministry updates published yet.
-              </div>
-            )}
+            <div className="flex flex-wrap gap-1.5">
+              {MEDIA_CATEGORIES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setVideoCat(c)}
+                  className={`px-3 py-1.5 rounded border text-xs font-semibold cursor-pointer ${
+                    videoCat === c ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+                  }`}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {videos.length > 0 ? (
+                videos.map((v) => {
+                  const isCloudinaryOrDirectVideo =
+                    v.media_url.includes('res.cloudinary.com') || /\.(mp4|mov|webm|m4v)(\?|$)/i.test(v.media_url);
+                  const ytEmbed = !isCloudinaryOrDirectVideo ? getYouTubeEmbedUrl(v.media_url) : null;
+
+                  const variants =
+                    v.video_variants && Object.keys(v.video_variants).length > 0
+                      ? v.video_variants
+                      : buildVideoVariantsForMetadata(v.media_url, v.height);
+
+                  const availableQualities = (['1080p', '720p', '480p', '360p'] as const).filter((q) =>
+                    Boolean(variants[q])
+                  );
+                  const defaultQ = availableQualities.includes('720p')
+                    ? '720p'
+                    : availableQualities[0] || '480p';
+                  const activeQuality = videoQualities[v.id] || defaultQ;
+                  const playbackUrl = variants[activeQuality] || variants.compressed || v.media_url;
+                  const posterUrl =
+                    optimizeCloudinaryUrl(v.thumbnail_url, { width: 960 }) ||
+                    getCloudinaryVideoThumbnailUrl(v.media_url, 960);
+
+                  return (
+                    <div key={v.id} className="ctgm-surface border rounded overflow-hidden p-5 space-y-3 flex flex-col justify-between">
+                      <div className="space-y-3">
+                        {isCloudinaryOrDirectVideo ? (
+                          <div className="aspect-video rounded overflow-hidden bg-black">
+                            <video
+                              key={playbackUrl}
+                              src={playbackUrl}
+                              poster={posterUrl || undefined}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              controlsList={v.allow_download === false ? 'nodownload' : undefined}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                        ) : ytEmbed ? (
+                          <div className="aspect-video rounded overflow-hidden bg-black">
+                            <iframe
+                              src={ytEmbed}
+                              title={v.title}
+                              className="w-full h-full"
+                              allowFullScreen
+                            />
+                          </div>
+                        ) : null}
+
+                        <div className="flex flex-wrap justify-between items-center gap-2 text-xs font-mono-data ctgm-muted">
+                          <span>
+                            {v.platform || 'CTGM Video'} · {v.category} · {v.media_date}
+                            {v.file_bytes ? ` · ${formatFileSize(v.file_bytes)}` : ''}
+                          </span>
+                          {v.visibility === 'members_only' && (
+                            <span className="px-2 py-0.5 rounded ctgm-surface-alt font-sans font-semibold text-[10px] uppercase">
+                              Members Only
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-serif-editorial text-xl font-semibold">{v.title}</h3>
+                        {v.caption && <p className="text-xs ctgm-muted">{v.caption}</p>}
+                      </div>
+
+                      <div
+                        className="pt-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
+                        style={{ borderColor: 'var(--ctgm-border)' }}
+                      >
+                        {isCloudinaryOrDirectVideo && availableQualities.length > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <span className="ctgm-muted">Quality:</span>
+                            <select
+                              value={activeQuality}
+                              onChange={(e) =>
+                                setVideoQualities((prev) => ({
+                                  ...prev,
+                                  [v.id]: e.target.value as '360p' | '480p' | '720p' | '1080p',
+                                }))
+                              }
+                              className="px-2 py-1 rounded border ctgm-surface font-mono-data"
+                            >
+                              {availableQualities.map((q) => (
+                                <option key={q} value={q}>
+                                  {q} MP4
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {isCloudinaryOrDirectVideo ? (
+                          v.allow_download === false ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] ctgm-muted">
+                              <Lock className="w-3.5 h-3.5" /> Viewing Only (Downloads Disabled)
+                            </span>
+                          ) : (
+                            <a
+                              href={`/api/media/download?id=${encodeURIComponent(v.id)}&quality=${activeQuality}`}
+                              download
+                              className="px-3.5 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <Download className="w-3.5 h-3.5" /> Download Video ({activeQuality})
+                            </a>
+                          )
+                        ) : (
+                          <a
+                            href={v.media_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 font-semibold underline"
+                          >
+                            Open on {v.platform || 'Platform'} <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="md:col-span-2 ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
+                  No published videos yet. Authorized media leaders can upload compressed videos in Leadership Studio.
+                </div>
+              )}
+            </div>
           </section>
         )}
       </main>
@@ -460,12 +529,20 @@ export default function MediaPage() {
               <ChevronLeft className="w-6 h-6" />
             </button>
           )}
-          <div className="max-w-4xl max-h-[90vh] flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
-            <img src={optimizeCloudinaryUrl(photos[lightboxIdx].media_url, { width: 1600 })} alt={photos[lightboxIdx].title} className="max-h-[80vh] max-w-full rounded" />
+          <div
+            className="max-w-4xl max-h-[90vh] flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={optimizeCloudinaryUrl(photos[lightboxIdx].media_url, { width: 1600 })}
+              alt={photos[lightboxIdx].title}
+              className="max-h-[76vh] max-w-full rounded"
+            />
             <div className="text-white text-xs text-center">
               <strong>{photos[lightboxIdx].title}</strong>
               {photos[lightboxIdx].caption ? ` — ${photos[lightboxIdx].caption}` : ''}
             </div>
+            <div>{renderPhotoDownloadButton(photos[lightboxIdx])}</div>
           </div>
           {photos.length > 1 && (
             <button
