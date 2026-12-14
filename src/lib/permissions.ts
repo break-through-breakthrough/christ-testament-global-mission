@@ -228,15 +228,28 @@ export function isTemporaryRoleExpired(profile: UserProfile | null | undefined):
 
 export function canRectifyExisting(profile: UserProfile | null | undefined): boolean {
   if (!profile || !profile.is_active) return false;
-  if (isTemporaryRoleExpired(profile)) return false;
+  const expired = isTemporaryRoleExpired(profile);
+  const effectiveRole: RoleName = expired ? profile.previous_role || 'viewer' : profile.role;
+  const effectiveCustom = expired
+    ? profile.previous_custom_permissions || []
+    : profile.custom_permissions || [];
+
   if (
-    profile.role === 'super_administrator' ||
-    profile.role === 'administrator' ||
-    profile.role === 'manager'
+    effectiveRole === 'super_administrator' ||
+    effectiveRole === 'administrator' ||
+    effectiveRole === 'manager' ||
+    effectiveRole === 'general_secretary' ||
+    effectiveRole === 'treasurer' ||
+    effectiveRole === 'pastor_minister' ||
+    effectiveRole === 'department_leader'
   ) {
     return true;
   }
-  return (profile.custom_permissions || []).includes('records.rectify');
+
+  return (
+    effectiveCustom.includes('records.rectify') ||
+    effectiveCustom.some((p) => p !== 'public.view' && p !== 'notes.own')
+  );
 }
 
 export function hasPermission(profile: UserProfile | null | undefined, permission: string): boolean {

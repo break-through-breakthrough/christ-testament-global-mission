@@ -245,13 +245,6 @@ export async function POST(request: Request) {
       } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
         dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
       }
-    }
-    if (table === 'media_gallery') {
-      if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
-        dataObj.is_published = dataObj.visibility === 'published' || dataObj.visibility === 'members_only';
-      } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
-        dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
-      }
       if (dataObj.media_type === 'video' && typeof dataObj.media_url === 'string') {
         if (!dataObj.thumbnail_url) {
           const thumb = getCloudinaryVideoThumbnailUrl(dataObj.media_url);
@@ -394,13 +387,6 @@ export async function PATCH(request: Request) {
       table === 'organization_settings' ? { ...payload, updated_at: new Date().toISOString() } : { ...payload };
     if (table === 'ministry_impact' && dataObj.visibility !== undefined && dataObj.approved_for_aggregate === undefined) {
       dataObj.approved_for_aggregate = dataObj.visibility === 'published';
-    }
-    if (table === 'media_gallery') {
-      if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
-        dataObj.is_published = dataObj.visibility === 'published' || dataObj.visibility === 'members_only';
-      } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
-        dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
-      }
     }
     if (table === 'media_gallery') {
       if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {

@@ -92,6 +92,7 @@ export function StudioEventsAttendanceScriptures({
     category: 'Member' as AttendanceRecord['category'],
     remarks: '',
   });
+  const [editingAttRow, setEditingAttRow] = useState<AttendanceRecord | null>(null);
 
   const loadAttendance = async () => {
     const params = new URLSearchParams();
@@ -741,19 +742,71 @@ export function StudioEventsAttendanceScriptures({
               </tr>
             </thead>
             <tbody>
-              {attRecords.map((r, i) => (
+              {attRecords.map((r, i) => {
+                const isEditing = editingAttRow?.id === r.id;
+                return (
                 <tr key={r.id} className="border-b last:border-0" style={{ borderColor: 'var(--ctgm-border)' }}>
                   <td className="py-2 pr-3 font-mono-data">{i + 1}</td>
-                  <td className="py-2 pr-3 font-semibold">{r.participant_name}</td>
-                  <td className="py-2 pr-3">{r.church_name}</td>
-                  {canSeePhones && <td className="py-2 pr-3 font-mono-data">{r.phone_number || '—'}</td>}
-                  <td className="py-2 pr-3">{r.meeting_title}</td>
+                  <td className="py-2 pr-3 font-semibold">
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        value={editingAttRow.participant_name}
+                        onChange={(e) => setEditingAttRow({ ...editingAttRow, participant_name: e.target.value })}
+                        className="px-2 py-1 rounded border ctgm-surface w-36"
+                      />
+                    ) : (
+                      r.participant_name
+                    )}
+                  </td>
+                  <td className="py-2 pr-3">
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        value={editingAttRow.church_name}
+                        onChange={(e) => setEditingAttRow({ ...editingAttRow, church_name: e.target.value })}
+                        className="px-2 py-1 rounded border ctgm-surface w-36"
+                      />
+                    ) : (
+                      r.church_name
+                    )}
+                  </td>
+                  {canSeePhones && (
+                    <td className="py-2 pr-3 font-mono-data">
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editingAttRow.phone_number || ''}
+                          onChange={(e) => setEditingAttRow({ ...editingAttRow, phone_number: e.target.value })}
+                          className="px-2 py-1 rounded border ctgm-surface w-28 font-mono-data"
+                        />
+                      ) : (
+                        r.phone_number || '—'
+                      )}
+                    </td>
+                  )}
+                  <td className="py-2 pr-3">
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        value={editingAttRow.meeting_title}
+                        onChange={(e) => setEditingAttRow({ ...editingAttRow, meeting_title: e.target.value })}
+                        className="px-2 py-1 rounded border ctgm-surface w-32"
+                      />
+                    ) : (
+                      r.meeting_title
+                    )}
+                  </td>
                   <td className="py-2 pr-3">
                     {canRectify ? (
                       <input
                         type="date"
-                        value={r.attendance_date}
+                        value={isEditing ? editingAttRow.attendance_date : r.attendance_date}
                         onChange={async (e) => {
+                          if (isEditing) {
+                            setEditingAttRow({ ...editingAttRow, attendance_date: e.target.value });
+                            return;
+                          }
                           const res = await fetch('/api/attendance', {
                             method: 'PATCH',
                             headers: { 'Content-Type': 'application/json' },
@@ -776,8 +829,12 @@ export function StudioEventsAttendanceScriptures({
                   <td className="py-2 pr-3">
                     {canRectify ? (
                       <select
-                        value={r.status}
+                        value={isEditing ? editingAttRow.status : r.status}
                         onChange={async (e) => {
+                          if (isEditing) {
+                            setEditingAttRow({ ...editingAttRow, status: e.target.value as AttendanceRecord['status'] });
+                            return;
+                          }
                           const res = await fetch('/api/attendance', {
                             method: 'PATCH',
                             headers: { 'Content-Type': 'application/json' },
@@ -800,29 +857,70 @@ export function StudioEventsAttendanceScriptures({
                       <span>{r.status}</span>
                     )}
                   </td>
-                  <td className="py-2 text-right">
-                    {canRectify && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const res = await fetch(`/api/attendance?id=${r.id}`, { method: 'DELETE' });
-                          if (res.ok) {
-                            await loadAttendance();
-                            await refresh();
-                            onSaved('Attendance record deleted.');
-                          } else {
-                            const d = await res.json().catch(() => ({}));
-                            onSaved(`Error: ${d.error || 'Could not delete record.'}`);
-                          }
-                        }}
-                        className="text-red-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                  <td className="py-2 text-right whitespace-nowrap space-x-2">
+                    {canRectify && isEditing ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await fetch('/api/attendance', {
+                              method: 'PATCH',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify(editingAttRow),
+                            });
+                            if (res.ok) {
+                              setEditingAttRow(null);
+                              await loadAttendance();
+                              await refresh();
+                              onSaved('Attendance record updated.');
+                            } else {
+                              const d = await res.json().catch(() => ({}));
+                              onSaved(`Error: ${d.error || 'Could not update record.'}`);
+                            }
+                          }}
+                          className="underline font-semibold cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingAttRow(null)}
+                          className="ctgm-muted underline cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : canRectify ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setEditingAttRow({ ...r })}
+                          className="underline font-semibold cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await fetch(`/api/attendance?id=${r.id}`, { method: 'DELETE' });
+                            if (res.ok) {
+                              await loadAttendance();
+                              await refresh();
+                              onSaved('Attendance record deleted.');
+                            } else {
+                              const d = await res.json().catch(() => ({}));
+                              onSaved(`Error: ${d.error || 'Could not delete record.'}`);
+                            }
+                          }}
+                          className="text-red-600 cursor-pointer inline-flex align-middle"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    ) : null}
                   </td>
                 </tr>
-              ))}
+              );})}
             </tbody>
           </table>
         </div>

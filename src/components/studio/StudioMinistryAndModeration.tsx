@@ -73,6 +73,7 @@ export function StudioMinistryModeration({
     publish_at: new Date().toISOString().slice(0, 16),
     author_name: user?.full_name || '',
   });
+  const [editingUpdateId, setEditingUpdateId] = useState<string | null>(null);
 
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
@@ -527,35 +528,107 @@ export function StudioMinistryModeration({
   if (section === 'moderation') {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 text-xs">
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const res = await fetch('/api/admin/resource', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ table: 'updates', payload: updForm }),
-            });
-            if (res.ok) {
-              setUpdForm({ ...updForm, title: '', body: '' });
-              await refresh();
-              onSaved('Ministry update saved.');
-            } else {
-              await reportError(res, 'Could not save ministry update.');
-            }
-          }}
-          className="ctgm-surface border rounded p-5 space-y-2.5"
-        >
-          <h3 className="font-serif-editorial text-xl font-semibold">Updates & Notices ({updates.length})</h3>
-          <input type="text" required placeholder="Headline" value={updForm.title} onChange={(e) => setUpdForm({ ...updForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <select value={updForm.category} onChange={(e) => setUpdForm({ ...updForm, category: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface">
-            <option>Ministry announcement</option><option>Conference</option><option>Evangelism</option><option>Project progress</option><option>Department update</option><option>Prayer announcement</option><option>Important notice</option>
-          </select>
-          <select value={updForm.status} onChange={(e) => setUpdForm({ ...updForm, status: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface">
-            <option value="published">Published</option><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="archived">Archived</option>
-          </select>
-          <textarea rows={3} required placeholder="Announcement content..." value={updForm.body} onChange={(e) => setUpdForm({ ...updForm, body: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-          <button type="submit" className="w-full py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">Save Update</button>
-        </form>
+        <div className="space-y-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const method = editingUpdateId ? 'PATCH' : 'POST';
+              const res = await fetch('/api/admin/resource', {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ table: 'updates', id: editingUpdateId, payload: updForm }),
+              });
+              if (res.ok) {
+                setUpdForm({ ...updForm, title: '', body: '' });
+                setEditingUpdateId(null);
+                await refresh();
+                onSaved(editingUpdateId ? 'Ministry update updated.' : 'Ministry update saved.');
+              } else {
+                await reportError(res, 'Could not save ministry update.');
+              }
+            }}
+            className="ctgm-surface border rounded p-5 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-serif-editorial text-xl font-semibold">
+                {editingUpdateId ? 'Edit Update / Notice' : `Updates & Notices (${updates.length})`}
+              </h3>
+              {editingUpdateId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingUpdateId(null);
+                    setUpdForm({ ...updForm, title: '', body: '' });
+                  }}
+                  className="underline cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+            <input type="text" required placeholder="Headline" value={updForm.title} onChange={(e) => setUpdForm({ ...updForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <select value={updForm.category} onChange={(e) => setUpdForm({ ...updForm, category: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface">
+              <option>Ministry announcement</option><option>Conference</option><option>Evangelism</option><option>Project progress</option><option>Department update</option><option>Prayer announcement</option><option>Important notice</option>
+            </select>
+            <select value={updForm.status} onChange={(e) => setUpdForm({ ...updForm, status: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface">
+              <option value="published">Published</option><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="archived">Archived</option>
+            </select>
+            <textarea rows={3} required placeholder="Announcement content..." value={updForm.body} onChange={(e) => setUpdForm({ ...updForm, body: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <button type="submit" className="w-full py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
+              {editingUpdateId ? 'Save Update Changes' : 'Save Update'}
+            </button>
+          </form>
+
+          {updates.length > 0 && (
+            <div className="ctgm-surface border rounded p-4 space-y-2 max-h-72 overflow-y-auto">
+              <div className="font-semibold">Recent Updates ({updates.length})</div>
+              {updates.slice(0, 20).map((u) => (
+                <div key={u.id} className="ctgm-surface-alt border rounded p-2.5 flex justify-between items-start gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{u.title}</div>
+                    <div className="ctgm-muted font-mono-data">{u.category} · {u.status}</div>
+                  </div>
+                  {canRectify && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingUpdateId(u.id);
+                          setUpdForm({
+                            title: u.title,
+                            category: u.category,
+                            body: u.body,
+                            status: u.status,
+                            publish_at: (u.publish_at || new Date().toISOString()).slice(0, 16),
+                            author_name: u.author_name || user?.full_name || '',
+                          });
+                        }}
+                        className="underline font-semibold cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await fetch(`/api/admin/resource?table=updates&id=${u.id}`, { method: 'DELETE' });
+                          if (res.ok) {
+                            await refresh();
+                            onSaved('Update removed.');
+                          } else {
+                            await reportError(res, 'Could not remove update.');
+                          }
+                        }}
+                        className="text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="ctgm-surface border rounded p-5 space-y-2.5">
           <h3 className="font-serif-editorial text-xl font-semibold">Prayer Care Desk ({prayerRequests.length})</h3>
