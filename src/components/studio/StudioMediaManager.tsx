@@ -111,6 +111,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
   });
   const [videoUploadPct, setVideoUploadPct] = useState<number | null>(null);
   const [videoUploadStatus, setVideoUploadStatus] = useState('');
+  const [videoInlineMsg, setVideoInlineMsg] = useState('');
   const [uploadingCustomThumb, setUploadingCustomThumb] = useState(false);
 
   // --- EXTERNAL VIDEO LINK FORM ---
@@ -253,7 +254,9 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
   // DIRECT CLOUDINARY VIDEO UPLOAD + AUTOMATIC TRANSCODING/COMPRESSION
   const handleDirectVideoUpload = async (e: React.FormEvent) => {
     e.preventDefault();
+    setVideoInlineMsg('');
     if (videoFiles.length === 0) {
+      setVideoInlineMsg('Error: Select an MP4, MOV, or WebM video file first.');
       onSaved('Error: Select an MP4, MOV, or WebM video file first.');
       return;
     }
@@ -270,7 +273,9 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
       if (!res.ok) {
         setVideoUploadStatus('');
         setVideoUploadPct(null);
-        onSaved(`Error: Video upload failed (${f.name}) — ${res.error}`);
+        const errMsg = `Error: Video upload failed (${f.name}) — ${res.error}`;
+        setVideoInlineMsg(errMsg);
+        onSaved(errMsg);
         return;
       }
 
@@ -294,7 +299,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
         visibility: videoFormMeta.visibility,
         allow_download: videoFormMeta.allow_download,
         processing_status: 'ready',
-        compression_summary: 'H.264/AAC MP4 compressed (360p/480p/720p/1080p adaptive without upscaling)',
+        compression_summary: 'H.264 MP4 compressed (360p/480p/720p/1080p adaptive without upscaling)',
         duration_seconds: res.duration,
         width: res.width,
         height: res.height,
@@ -313,7 +318,10 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     setVideoUploadPct(null);
 
     if (!saveRes.ok) {
-      await reportError(saveRes, 'Could not save uploaded video.');
+      const errData = await saveRes.json().catch(() => ({}));
+      const errMsg = `Error: ${errData.error || 'Could not save uploaded video.'}`;
+      setVideoInlineMsg(errMsg);
+      onSaved(errMsg);
       return;
     }
 
@@ -328,7 +336,9 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
       thumbnail_url: '',
     });
     await refresh();
-    onSaved(`${uploadedVideos.length} video(s) uploaded, compressed, and saved with automatic thumbnails.`);
+    const okMsg = `${uploadedVideos.length} video(s) uploaded, compressed, and saved with automatic thumbnails.`;
+    setVideoInlineMsg(okMsg);
+    onSaved(okMsg);
   };
 
   const runBulkAction = async (
@@ -1325,11 +1335,12 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                     : 'Choose Video File(s) (MP4, MOV, WebM)'}
                   <input
                     type="file"
-                    accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v"
+                    accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v,.3gp"
                     multiple
                     onChange={(e) => {
                       const files = Array.from(e.target.files || []);
                       e.target.value = '';
+                      setVideoInlineMsg('');
                       setVideoFiles(files);
                     }}
                     className="hidden"
@@ -1356,6 +1367,18 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       />
                     </div>
                   )}
+                </div>
+              )}
+
+              {videoInlineMsg && (
+                <div
+                  className={`p-3 rounded border text-xs font-medium ${
+                    videoInlineMsg.startsWith('Error:')
+                      ? 'border-red-300 bg-red-50 text-red-800'
+                      : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  {videoInlineMsg}
                 </div>
               )}
             </form>

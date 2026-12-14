@@ -8,9 +8,9 @@ import { hasPermission, isLeadershipRole } from '@/lib/permissions';
 
 const ALLOWED_BUCKETS = new Set(['logos', 'event-posters', 'media-gallery', 'avatars']);
 const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
-const ALLOWED_VIDEO_EXT = /\.(mp4|mov|webm|m4v)$/i;
+const ALLOWED_VIDEO_EXT = /\.(mp4|mov|webm|m4v|3gp)$/i;
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024; // 6 MB photo limit
-const MAX_VIDEO_BYTES = 150 * 1024 * 1024; // 150 MB direct-to-Cloudinary video limit
+const MAX_VIDEO_BYTES = 150 * 1024 * 1024; // 150 MB direct-to-Cloudinary video limit (Free Cloudinary plan cap is 100 MB)
 
 export async function POST(request: Request) {
   if (!isCloudinaryConfigured()) {

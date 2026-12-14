@@ -64,11 +64,11 @@ export function getCloudinaryVideoThumbnailUrl(url: string | null | undefined, w
   const rest = trimmed.slice(idx + marker.length).replace(VIDEO_EXT_RE, '.jpg');
   const cleanRest = rest.replace(/^[^/]*f_jpg[^/]*\//, '');
   const h = Math.round((width * 9) / 16);
-  return `${prefix}c_fill,w_${Math.round(width)},h_${h},so_auto,q_auto,f_jpg/${cleanRest}`;
+  return `${prefix}c_fill,w_${Math.round(width)},h_${h},q_auto,f_jpg/${cleanRest}`;
 }
 
 /**
- * Builds an optimized H.264/AAC MP4 delivery URL capped at `maxHeight` without upscaling.
+ * Builds an optimized H.264 MP4 delivery URL capped at `maxHeight` without upscaling.
  */
 export function getCloudinaryVideoVariantUrl(
   url: string | null | undefined,
@@ -87,7 +87,7 @@ export function getCloudinaryVideoVariantUrl(
   const prefix = trimmed.slice(0, idx + marker.length);
   const rest = trimmed.slice(idx + marker.length).replace(VIDEO_EXT_RE, '.mp4');
   const q = maxHeight <= 480 ? 'q_auto:eco' : 'q_auto:good';
-  return `${prefix}c_limit,h_${maxHeight},${q},vc_h264,ac_aac,f_mp4/${rest}`;
+  return `${prefix}c_limit,h_${maxHeight},${q},vc_h264,f_mp4/${rest}`;
 }
 
 /**
@@ -159,7 +159,7 @@ export function getCloudinaryDownloadUrl(params: {
     }
 
     const q = targetH <= 480 ? 'q_auto:eco' : 'q_auto:good';
-    return `${prefix}fl_attachment:${slug},c_limit,h_${targetH},${q},vc_h264,ac_aac,f_mp4/${rest}`;
+    return `${prefix}fl_attachment:${slug},c_limit,h_${targetH},${q},vc_h264,f_mp4/${rest}`;
   }
 
   return trimmed;

@@ -11,13 +11,13 @@ export interface CloudinaryCredentials {
 // quality: "auto", width: 2000, height: 2000, crop: "limit" (retains aspect ratio, never upscales smaller images).
 export const CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION = 'c_limit,h_2000,q_auto,w_2000';
 
-// Background eager video transcoding presets for H.264/AAC MP4 + thumbnail generation without upscaling
+// Background eager video transcoding presets for H.264 MP4 + JPG thumbnail generation without upscaling
 export const CLOUDINARY_VIDEO_EAGER_TRANSFORMATIONS = [
-  'c_limit,h_1080,q_auto:good,vc_h264,ac_aac,f_mp4',
-  'c_limit,h_720,q_auto:good,vc_h264,ac_aac,f_mp4',
-  'c_limit,h_480,q_auto:good,vc_h264,ac_aac,f_mp4',
-  'c_limit,h_360,q_auto:eco,vc_h264,ac_aac,f_mp4',
-  'c_fill,w_960,h_540,so_auto,q_auto,f_jpg',
+  'c_limit,h_1080,q_auto:good,vc_h264,f_mp4',
+  'c_limit,h_720,q_auto:good,vc_h264,f_mp4',
+  'c_limit,h_480,q_auto:good,vc_h264,f_mp4',
+  'c_limit,h_360,q_auto:eco,vc_h264,f_mp4',
+  'c_fill,w_960,h_540,q_auto,f_jpg',
 ].join('|');
 
 export function getCloudinaryCredentials(): CloudinaryCredentials | null {
