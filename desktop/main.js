@@ -154,6 +154,7 @@ function createWindow() {
     show: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      partition: 'persist:ctgm',
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

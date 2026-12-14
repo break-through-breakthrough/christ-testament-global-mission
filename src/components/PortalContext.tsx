@@ -114,8 +114,14 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch('/api/public/data', { cache: 'no-store' });
-      const data = await res.json();
+      const res = await fetch('/api/public/data', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.error) {
+        return;
+      }
       setDbConfigured(Boolean(data.dbConfigured));
       setCloudinaryConfigured(Boolean(data.cloudinaryConfigured));
       setUser(data.user || null);

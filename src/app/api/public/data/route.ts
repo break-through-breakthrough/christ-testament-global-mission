@@ -1,6 +1,15 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
-import { getSessionUserProfile } from '@/lib/auth-server';
+import {
+  QUICK_PIN_COOKIE,
+  SESSION_COOKIE,
+  getSessionUserProfile,
+  signQuickPinToken,
+  signSessionToken,
+  verifyQuickPinToken,
+  verifySessionToken,
+} from '@/lib/auth-server';
 import { isCloudinaryConfigured } from '@/lib/cloudinary';
 import { buildRecentFallbackFeed, getDailyPlanForDate, getNairobiToday } from '@/lib/daily-cycle';
 import {
@@ -11,14 +20,57 @@ import {
 import { isFinanceOfficer, isLeadershipRole } from '@/lib/permissions';
 import type { OrganizationSettings, ScriptureItem, SermonItem } from '@/lib/types';
 
-export async function GET() {
+async function attachRollingSessionCookie(response: NextResponse, request: Request, hasProfile: boolean) {
+  response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!hasProfile) return response;
+
+  try {
+    const cookieStore = await cookies();
+    const isHttps =
+      request.url.startsWith('https://') ||
+      request.headers.get('x-forwarded-proto') === 'https';
+    const thirtyDaysSec = 30 * 24 * 60 * 60;
+    const expiresAt = Date.now() + thirtyDaysSec * 1000;
+
+    const sessionToken = cookieStore.get(SESSION_COOKIE)?.value;
+    const verified = verifySessionToken(sessionToken);
+    if (verified?.userId) {
+      response.cookies.set(SESSION_COOKIE, signSessionToken(verified.userId, expiresAt), {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isHttps,
+        path: '/',
+        maxAge: thirtyDaysSec,
+        expires: new Date(expiresAt),
+      });
+      return response;
+    }
+
+    const pinToken = cookieStore.get(QUICK_PIN_COOKIE)?.value;
+    if (verifyQuickPinToken(pinToken)) {
+      response.cookies.set(QUICK_PIN_COOKIE, signQuickPinToken(expiresAt), {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isHttps,
+        path: '/',
+        maxAge: thirtyDaysSec,
+        expires: new Date(expiresAt),
+      });
+    }
+  } catch {
+    // Non-blocking cookie renewal
+  }
+  return response;
+}
+
+export async function GET(request: Request) {
   const profile = await getSessionUserProfile();
   const todayNairobi = getNairobiToday();
   const cloudinaryConfigured = isCloudinaryConfigured();
 
   if (!isDatabaseConfigured()) {
     const fallbackFeed = buildRecentFallbackFeed(todayNairobi, 14);
-    return NextResponse.json({
+    const res = NextResponse.json({
       dbConfigured: false,
       cloudinaryConfigured,
       user: profile,
@@ -49,6 +101,7 @@ export async function GET() {
       impactSummary: { soulsSaved: 0, baptisms: 0, totalAttendance: 0, records: [] },
       memberStats: { totalMembers: 0, loggedInMembers: 0 },
     });
+    return attachRollingSessionCookie(res, request, Boolean(profile));
   }
 
   try {
@@ -257,7 +310,7 @@ export async function GET() {
           })
       : [];
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       dbConfigured: true,
       cloudinaryConfigured,
       user: profile,
@@ -291,6 +344,7 @@ export async function GET() {
         loggedInMembers: Number(memberStatsRow?.logged_in_members || 0),
       },
     });
+    return attachRollingSessionCookie(res, request, Boolean(profile));
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to load portal data.' },

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ctgm-app-v1';
+const CACHE_NAME = 'ctgm-app-v2';
 
 const APP_SHELL_URLS = [
   '/',
@@ -46,20 +46,13 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache private admin, auth, finance, attendance, or M-Pesa endpoints
-  if (
-    url.pathname.startsWith('/api/admin') ||
-    url.pathname.startsWith('/api/auth') ||
-    url.pathname.startsWith('/api/attendance') ||
-    url.pathname.startsWith('/api/finance') ||
-    url.pathname.startsWith('/api/mpesa') ||
-    url.pathname.startsWith('/api/notifications')
-  ) {
+  // Never cache ANY API routes (auth, session state, user profile, finance, uploads, media, etc.)
+  if (url.pathname.startsWith('/api/')) {
     return;
   }
 
-  // Network-first with offline cache fallback for public API data & HTML pages
-  if (url.pathname === '/api/public/data' || req.mode === 'navigate') {
+  // Network-first with offline cache fallback for HTML page navigations only
+  if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {

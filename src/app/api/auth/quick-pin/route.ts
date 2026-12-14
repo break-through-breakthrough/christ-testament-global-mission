@@ -22,7 +22,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid Manager Portal Quick PIN.' }, { status: 403 });
     }
 
-    const expiresAt = Date.now() + 8 * 60 * 60 * 1000; // 8 hours
+    const thirtyDaysSec = 30 * 24 * 60 * 60;
+    const expiresAt = Date.now() + thirtyDaysSec * 1000;
     const token = signQuickPinToken(expiresAt);
 
     await writeAuditLog({
@@ -32,15 +33,20 @@ export async function POST(request: Request) {
       details: { method: 'quick_pin' },
     });
 
+    const isHttps =
+      request.url.startsWith('https://') ||
+      request.headers.get('x-forwarded-proto') === 'https';
+
     const res = NextResponse.json({ ok: true });
     // Keep Manager Quick PIN session cleanly separate from ordinary member cookies
     res.cookies.delete(SESSION_COOKIE);
     res.cookies.set(QUICK_PIN_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: isHttps,
       path: '/',
-      maxAge: 8 * 60 * 60,
+      maxAge: thirtyDaysSec,
+      expires: new Date(expiresAt),
     });
     return res;
   } catch {

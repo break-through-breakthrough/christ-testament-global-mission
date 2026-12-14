@@ -178,15 +178,27 @@ export async function getSessionUserProfile(): Promise<UserProfile | null> {
       const token = cookieStore.get(SESSION_COOKIE)?.value;
       const verified = verifySessionToken(token);
       if (verified?.userId) {
-        const profile = await dbQueryOne<UserProfile & Record<string, unknown>>(
-          `select id, full_name, email, avatar_url, role, department, position_title,
-                  custom_permissions, notifications_enabled, notification_preferences, is_active,
-                  last_login_at, login_count, previous_role, previous_custom_permissions,
-                  role_temp_start_at, role_temp_expires_at, neon_auth_user_id, created_at
-           from public.user_profiles
-           where id = $1 and is_active = true`,
-          [verified.userId]
-        );
+        let profile: (UserProfile & Record<string, unknown>) | null = null;
+        try {
+          profile = await dbQueryOne<UserProfile & Record<string, unknown>>(
+            `select id, full_name, email, avatar_url, role, department, position_title,
+                    custom_permissions, notifications_enabled, notification_preferences, is_active,
+                    last_login_at, login_count, previous_role, previous_custom_permissions,
+                    role_temp_start_at, role_temp_expires_at, neon_auth_user_id, created_at
+             from public.user_profiles
+             where id = $1 and is_active = true`,
+            [verified.userId]
+          );
+        } catch {
+          // Fallback query if an optional column migration hasn't completed yet
+          profile = await dbQueryOne<UserProfile & Record<string, unknown>>(
+            `select id, full_name, email, avatar_url, role, department, position_title,
+                    custom_permissions, notifications_enabled, is_active, created_at
+             from public.user_profiles
+             where id = $1 and is_active = true`,
+            [verified.userId]
+          );
+        }
         if (profile) {
           if (profile.role_temp_expires_at) {
             const expMs = new Date(profile.role_temp_expires_at).getTime();

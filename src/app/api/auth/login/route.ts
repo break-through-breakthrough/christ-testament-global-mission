@@ -134,14 +134,19 @@ export async function POST(request: Request) {
       targetId: user.id,
     });
 
+    const isHttps =
+      request.url.startsWith('https://') ||
+      request.headers.get('x-forwarded-proto') === 'https';
+
     const response = NextResponse.json({ ok: true, role: user.role });
     response.cookies.delete(QUICK_PIN_COOKIE);
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: isHttps,
       path: '/',
       maxAge: thirtyDaysSec,
+      expires: new Date(expiresAt),
     });
     return response;
   } catch (err) {
