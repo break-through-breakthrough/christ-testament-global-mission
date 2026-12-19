@@ -11,12 +11,14 @@ export function ProtectedDownloadLink({
   children,
   stopPropagation = false,
   title,
+  kind = 'media',
 }: {
   href: string;
   className?: string;
   children: React.ReactNode;
   stopPropagation?: boolean;
   title?: string;
+  kind?: 'photo' | 'album' | 'media';
 }) {
   const { user } = usePortal();
   const [promptOpen, setPromptOpen] = useState(false);
@@ -72,9 +74,13 @@ export function ProtectedDownloadLink({
             <div className="mx-auto w-11 h-11 rounded-full ctgm-surface-alt border flex items-center justify-center">
               <Lock className="w-5 h-5 text-[#8B6F3E]" />
             </div>
-            <h3 className="font-serif-editorial text-2xl font-semibold">Sign in to download.</h3>
+            <h3 className="font-serif-editorial text-2xl font-semibold">
+              {kind === 'photo' || kind === 'album' ? 'Members-Only Photo Download' : 'Sign in to download.'}
+            </h3>
             <p className="text-xs ctgm-muted leading-relaxed">
-              You can browse all published CTGM content freely, but you must register or sign in to download files, videos, photographs, or albums.
+              {kind === 'photo' || kind === 'album'
+                ? 'Sign in to download this photo. Only registered CTGM members can download photographs.'
+                : 'You can browse all published CTGM content freely, but you must register or sign in to download files, videos, photographs, or albums.'}
             </p>
             <div className="flex flex-col sm:flex-row gap-2 pt-1">
               <button

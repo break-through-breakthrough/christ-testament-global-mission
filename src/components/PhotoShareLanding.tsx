@@ -115,6 +115,7 @@ export function PhotoShareLanding({
                   {canDownload ? (
                     <ProtectedDownloadLink
                       href={`/api/media/download?id=${encodeURIComponent(item.id)}`}
+                      kind="photo"
                       className="px-4 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" /> Download Photo

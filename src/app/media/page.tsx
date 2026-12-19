@@ -125,6 +125,7 @@ export default function MediaPage() {
     return (
       <ProtectedDownloadLink
         href={`/api/media/download?id=${encodeURIComponent(item.id)}`}
+        kind="photo"
         stopPropagation
         className={`inline-flex items-center gap-1.5 rounded font-semibold transition cursor-pointer ${
           compact ? 'px-2.5 py-1 text-[11px] ctgm-btn-primary' : 'px-3.5 py-2 text-xs ctgm-btn-accent'
@@ -323,6 +324,7 @@ export default function MediaPage() {
                                 {alb.allow_download !== false && albPhotos.length > 0 && (
                                   <ProtectedDownloadLink
                                     href={`/api/media/download?albumId=${encodeURIComponent(alb.id)}`}
+                                    kind="album"
                                     className="px-2.5 py-1 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1"
                                   >
                                     <Download className="w-3 h-3" /> ZIP
@@ -436,6 +438,7 @@ export default function MediaPage() {
                     {activeAlbum.allow_download !== false && photos.length > 0 && (
                       <ProtectedDownloadLink
                         href={`/api/media/download?albumId=${encodeURIComponent(activeAlbum.id)}`}
+                        kind="album"
                         className="px-3.5 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
                       >
                         <Download className="w-3.5 h-3.5" /> Download Album (.zip)

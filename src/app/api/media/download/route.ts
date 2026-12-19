@@ -26,8 +26,8 @@ export async function GET(request: Request) {
   const profile = await getSessionUserProfile();
   if (!profile) {
     return NextResponse.json(
-      { error: 'Sign in to download.' },
-      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+      { error: 'Sign in to download this photo. Only registered CTGM members can download photographs.' },
+      { status: 401, headers: { 'Cache-Control': 'private, no-store' } }
     );
   }
   const isLeader = canAccessStudio(profile);
@@ -178,8 +178,32 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Media file URL is missing.' }, { status: 404 });
   }
 
-  // Cloudinary URL -> redirect cleanly with fl_attachment:<meaningful_filename> + compression
+  // Cloudinary URL:
+  // - For PHOTOS, proxy the optimized image bytes through this authenticated route so
+  //   no raw Cloudinary download URL is exposed to the client.
+  // - For VIDEOS, redirect with fl_attachment to avoid serverless payload/timeout limits.
   if (sourceUrl.includes('res.cloudinary.com')) {
+    if (item.media_type === 'image') {
+      const optimizedImageUrl = optimizeCloudinaryUrl(sourceUrl, { width: 2000 }) || sourceUrl;
+      const photoFileName = `${sanitizeDownloadFilename(item.title, 'CTGM_Photo')}.jpg`;
+      try {
+        const imgRes = await fetch(optimizedImageUrl);
+        if (!imgRes.ok || !imgRes.body) {
+          return NextResponse.json({ error: 'Could not retrieve photograph for download.' }, { status: 502 });
+        }
+        return new NextResponse(imgRes.body, {
+          status: 200,
+          headers: {
+            'Content-Type': imgRes.headers.get('content-type') || 'image/jpeg',
+            'Content-Disposition': `attachment; filename="${photoFileName}"`,
+            'Cache-Control': 'private, no-store',
+          },
+        });
+      } catch {
+        return NextResponse.json({ error: 'Photo download transfer failed.' }, { status: 502 });
+      }
+    }
+
     const attachmentUrl = getCloudinaryDownloadUrl({
       url: sourceUrl,
       title: item.title,
@@ -191,7 +215,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(attachmentUrl, {
       status: 302,
       headers: {
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'private, no-store',
       },
     });
   }

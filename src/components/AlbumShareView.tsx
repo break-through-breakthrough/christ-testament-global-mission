@@ -152,6 +152,7 @@ export function AlbumShareView({
                   {canDownload && photos.length > 0 ? (
                     <ProtectedDownloadLink
                       href={`/api/media/download?albumId=${encodeURIComponent(album.id)}`}
+                      kind="album"
                       className="px-4 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" /> Download Album (.zip)
@@ -192,6 +193,7 @@ export function AlbumShareView({
                       {canDownloadPhoto(p) ? (
                         <ProtectedDownloadLink
                           href={`/api/media/download?id=${encodeURIComponent(p.id)}`}
+                          kind="photo"
                           stopPropagation
                           className="px-2.5 py-1 rounded ctgm-btn-primary text-[11px] font-semibold inline-flex items-center gap-1"
                         >
@@ -255,6 +257,7 @@ export function AlbumShareView({
             {canDownloadPhoto(photos[lightboxIdx]) && (
               <ProtectedDownloadLink
                 href={`/api/media/download?id=${encodeURIComponent(photos[lightboxIdx].id)}`}
+                kind="photo"
                 className="px-4 py-2 rounded ctgm-btn-accent text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" /> Download High-Quality Photo
