@@ -20,7 +20,16 @@ export async function POST(request: Request) {
     const body = await request.json();
     let albumId = body.album_id ? String(body.album_id) : null;
     const newAlbum = body.new_album as
-      | { title?: string; description?: string; album_date?: string; category?: string }
+      | {
+          title?: string;
+          description?: string;
+          event_name?: string;
+          album_date?: string;
+          category?: string;
+          visibility?: 'published' | 'members_only' | 'leaders_only' | 'unpublished';
+          allow_share?: boolean;
+          allow_download?: boolean;
+        }
       | undefined;
     const rawItems = Array.isArray(body.items)
       ? body.items
@@ -39,6 +48,7 @@ export async function POST(request: Request) {
       caption?: string;
       media_date?: string;
       is_published?: boolean;
+      allow_share?: boolean;
       allow_download?: boolean;
       visibility?: 'published' | 'members_only' | 'leaders_only' | 'unpublished';
       processing_status?: 'uploading' | 'processing' | 'ready' | 'failed';
@@ -62,16 +72,23 @@ export async function POST(request: Request) {
         items.find((p) => p.thumbnail_url)?.thumbnail_url ||
         items.find((p) => p.media_type !== 'video' && p.media_url)?.media_url ||
         null;
+      const albVis = newAlbum.visibility || 'unpublished';
+      const albPub = albVis === 'published' || albVis === 'members_only';
       const createdAlbum = await dbQueryOne<{ id: string }>(
-        `insert into public.media_albums (title, description, album_date, category, cover_url, is_published, created_by)
-         values ($1,$2,$3,$4,$5,false,$6)
+        `insert into public.media_albums (title, description, event_name, album_date, category, cover_url, is_published, visibility, allow_share, allow_download, created_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          returning id`,
         [
           newAlbum.title.trim(),
           newAlbum.description?.trim() || null,
+          newAlbum.event_name?.trim() || null,
           newAlbum.album_date || today,
           newAlbum.category || 'Evangelism',
           firstCover,
+          albPub,
+          albVis,
+          newAlbum.allow_share !== false,
+          newAlbum.allow_download !== false,
           actorUuid,
         ]
       );
@@ -91,6 +108,7 @@ export async function POST(request: Request) {
         const visibility =
           p.visibility || (p.is_published === true ? 'published' : 'unpublished');
         const isPublished = visibility === 'published' || visibility === 'members_only';
+        const allowShare = p.allow_share !== false;
         const allowDownload = p.allow_download !== false;
         const autoThumb = isVideo
           ? p.thumbnail_url || getCloudinaryVideoThumbnailUrl(url) || null
@@ -114,12 +132,13 @@ export async function POST(request: Request) {
           p.caption || null,
           p.media_date || newAlbum?.album_date || today,
           isPublished,
+          allowShare,
           allowDownload,
           visibility,
           p.processing_status || 'ready',
           p.compression_summary ||
             (isVideo
-              ? 'H.264/AAC MP4 compressed + adaptive multi-resolution variants'
+              ? 'H.264 MP4 compressed + adaptive multi-resolution variants'
               : 'Cloudinary compressed (q_auto, max 2000px limit)'),
           durNum,
           widthNum,
@@ -129,13 +148,13 @@ export async function POST(request: Request) {
           JSON.stringify(variants),
           actorUuid
         );
-        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13},$${base + 14},$${base + 15},$${base + 16},$${base + 17},$${base + 18},$${base + 19},$${base + 20},$${base + 21}::jsonb,$${base + 22})`;
+        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13},$${base + 14},$${base + 15},$${base + 16},$${base + 17},$${base + 18},$${base + 19},$${base + 20},$${base + 21},$${base + 22}::jsonb,$${base + 23})`;
       })
       .join(', ');
 
     const inserted = await dbQuery(
       `insert into public.media_gallery
-         (album_id, title, category, media_type, media_url, thumbnail_url, cloudinary_public_id, platform, caption, media_date, is_published, allow_download, visibility, processing_status, compression_summary, duration_seconds, width, height, file_bytes, format, video_variants, created_by)
+         (album_id, title, category, media_type, media_url, thumbnail_url, cloudinary_public_id, platform, caption, media_date, is_published, allow_share, allow_download, visibility, processing_status, compression_summary, duration_seconds, width, height, file_bytes, format, video_variants, created_by)
        values ${valuesSql}
        returning *`,
       params
@@ -224,6 +243,21 @@ export async function PATCH(request: Request) {
       details: { count: itemIds.length },
     });
     return NextResponse.json({ ok: true, count: itemIds.length, allow_download: allow });
+  }
+
+  if (action === 'enable_share' || action === 'disable_share') {
+    const allow = action === 'enable_share';
+    await dbQuery(
+      `update public.media_gallery set allow_share = $1 where id = any($2::uuid[])`,
+      [allow, itemIds]
+    );
+    await writeAuditLog({
+      actor: auth.profile,
+      action: allow ? 'MEDIA_BULK_SHARE_ENABLED' : 'MEDIA_BULK_SHARE_DISABLED',
+      targetTable: 'media_gallery',
+      details: { count: itemIds.length },
+    });
+    return NextResponse.json({ ok: true, count: itemIds.length, allow_share: allow });
   }
 
   if (action === 'set_visibility') {

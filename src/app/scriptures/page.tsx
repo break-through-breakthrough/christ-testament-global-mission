@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Check, Share2, BookmarkPlus, Search } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { usePortal } from '@/components/PortalContext';
 
 export default function ScripturesPage() {
@@ -83,6 +84,7 @@ export default function ScripturesPage() {
       <SiteHeader />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 space-y-8">
+        <Breadcrumbs items={[{ label: 'Daily Scriptures & Prayers' }]} backHref="/" backLabel="Home" />
         <div className="border-b pb-6" style={{ borderColor: 'var(--ctgm-border)' }}>
           <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
             Word of God

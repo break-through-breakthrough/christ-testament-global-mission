@@ -3,7 +3,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
@@ -12,6 +14,7 @@ import {
   ImageIcon,
   Lock,
   Pencil,
+  Share2,
   Square,
   Trash2,
   Upload,
@@ -89,11 +92,16 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
   const [newAlbumForm, setNewAlbumForm] = useState({
     title: '',
     description: '',
+    event_name: '',
     album_date: today,
     category: 'Evangelism',
+    visibility: 'unpublished' as MediaVisibilityStatus,
+    allow_share: true,
+    allow_download: true,
   });
   const [photoUploadVisibility, setPhotoUploadVisibility] = useState<MediaVisibilityStatus>('unpublished');
   const [photoAllowDownload, setPhotoAllowDownload] = useState(true);
+  const [photoAllowShare, setPhotoAllowShare] = useState(true);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [uploadingProgress, setUploadingProgress] = useState('');
   const [photoInlineMsg, setPhotoInlineMsg] = useState('');
@@ -107,6 +115,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     media_date: today,
     visibility: 'unpublished' as MediaVisibilityStatus,
     allow_download: true,
+    allow_share: true,
     thumbnail_url: '',
   });
   const [videoUploadPct, setVideoUploadPct] = useState<number | null>(null);
@@ -201,6 +210,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
             media_date: groupDate,
             visibility: photoUploadVisibility,
             allow_download: photoAllowDownload,
+            allow_share: photoAllowShare,
             width: res.width,
             height: res.height,
             file_bytes: res.bytes,
@@ -240,7 +250,16 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     const savedData = await saveRes.json();
     setPendingFiles([]);
     if (uploadMode === 'new') {
-      setNewAlbumForm({ title: '', description: '', album_date: today, category: 'Evangelism' });
+      setNewAlbumForm({
+        title: '',
+        description: '',
+        event_name: '',
+        album_date: today,
+        category: 'Evangelism',
+        visibility: 'unpublished',
+        allow_share: true,
+        allow_download: true,
+      });
     }
     if (savedData.albumId) {
       setOpenAlbumId(savedData.albumId);
@@ -298,6 +317,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
         media_date: videoFormMeta.media_date,
         visibility: videoFormMeta.visibility,
         allow_download: videoFormMeta.allow_download,
+        allow_share: videoFormMeta.allow_share,
         processing_status: 'ready',
         compression_summary: 'H.264 MP4 compressed (360p/480p/720p/1080p adaptive without upscaling)',
         duration_seconds: res.duration,
@@ -333,6 +353,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
       media_date: today,
       visibility: 'unpublished',
       allow_download: true,
+      allow_share: true,
       thumbnail_url: '',
     });
     await refresh();
@@ -342,7 +363,15 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
   };
 
   const runBulkAction = async (
-    action: 'publish' | 'unpublish' | 'enable_download' | 'disable_download' | 'move_album' | 'delete'
+    action:
+      | 'publish'
+      | 'unpublish'
+      | 'enable_download'
+      | 'disable_download'
+      | 'enable_share'
+      | 'disable_share'
+      | 'move_album'
+      | 'delete'
   ) => {
     if (selectedItemIds.length === 0) return;
     const res = await fetch('/api/admin/media-bulk', {
@@ -363,23 +392,57 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
     onSaved('Selected media items updated cleanly.');
   };
 
-  const toggleAlbumPublish = async (album: MediaAlbumItem) => {
-    const next = !album.is_published;
+  const changeAlbumVisibility = async (album: MediaAlbumItem, visibility: MediaVisibilityStatus) => {
+    const isPub = visibility === 'published' || visibility === 'members_only';
     const res = await fetch('/api/admin/resource', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         table: 'media_albums',
         id: album.id,
-        payload: { is_published: next, updated_at: new Date().toISOString() },
+        payload: {
+          visibility,
+          is_published: isPub,
+          updated_at: new Date().toISOString(),
+        },
       }),
     });
     if (!res.ok) {
-      await reportError(res, 'Could not update album publish status.');
+      await reportError(res, 'Could not update album visibility.');
       return;
     }
     await refresh();
-    onSaved(`Album "${album.title}" is now ${next ? 'PUBLISHED publicly' : 'PRIVATE (Unpublished)'}.`);
+    onSaved(`Album "${album.title}" visibility changed to ${VISIBILITY_LABELS[visibility]}.`);
+  };
+
+  const toggleSingleShare = async (item: MediaGalleryItem) => {
+    const next = item.allow_share === false;
+    const res = await fetch('/api/admin/resource', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        table: 'media_gallery',
+        id: item.id,
+        payload: { allow_share: next },
+      }),
+    });
+    if (!res.ok) {
+      await reportError(res, 'Could not update sharing permission.');
+      return;
+    }
+    await refresh();
+    onSaved(`Sharing ${next ? 'ENABLED' : 'DISABLED'} for "${item.title}".`);
+  };
+
+  const copySharePath = async (path: string, label: string) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const fullUrl = `${origin}${path}`;
+    try {
+      await navigator.clipboard?.writeText(fullUrl);
+      onSaved(`Copied permanent share link for ${label}: ${fullUrl}`);
+    } catch {
+      onSaved(`Share link: ${fullUrl}`);
+    }
   };
 
   const toggleSingleItemPublish = async (item: MediaGalleryItem) => {
@@ -483,6 +546,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   thumbnail_url: editingItem.thumbnail_url || null,
                   visibility: editingItem.visibility || (editingItem.is_published ? 'published' : 'unpublished'),
                   allow_download: editingItem.allow_download !== false,
+                  allow_share: editingItem.allow_share !== false,
                   video_variants: isVid
                     ? buildVideoVariantsForMetadata(editingItem.media_url, editingItem.height)
                     : undefined,
@@ -584,6 +648,14 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   onChange={(e) => setEditingItem({ ...editingItem, allow_download: e.target.checked })}
                 />
                 <span>Allow Downloads (Optimized High Quality)</span>
+              </label>
+              <label className="flex items-center gap-2 px-3 py-2 rounded border ctgm-surface-alt cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editingItem.allow_share !== false}
+                  onChange={(e) => setEditingItem({ ...editingItem, allow_share: e.target.checked })}
+                />
+                <span>Allow Smart Sharing Link</span>
               </label>
               <input
                 type="text"
@@ -727,6 +799,49 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   onChange={(e) => setNewAlbumForm({ ...newAlbumForm, description: e.target.value })}
                   className="w-full px-3 py-2 rounded border ctgm-surface"
                 />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    placeholder="Event or Activity Name (e.g. Kisumu Crusade 2026)"
+                    value={newAlbumForm.event_name}
+                    onChange={(e) => setNewAlbumForm({ ...newAlbumForm, event_name: e.target.value })}
+                    className="px-3 py-2 rounded border ctgm-surface"
+                  />
+                  <select
+                    required
+                    value={newAlbumForm.visibility}
+                    onChange={(e) =>
+                      setNewAlbumForm({
+                        ...newAlbumForm,
+                        visibility: e.target.value as MediaVisibilityStatus,
+                      })
+                    }
+                    className="px-3 py-2 rounded border ctgm-surface font-semibold"
+                  >
+                    <option value="published">Visibility: Public (Everyone)</option>
+                    <option value="members_only">Visibility: Members Only (Sign-in Required)</option>
+                    <option value="leaders_only">Visibility: Leaders Only</option>
+                    <option value="unpublished">Visibility: Draft / Unpublished</option>
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-4 pt-1">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newAlbumForm.allow_share}
+                      onChange={(e) => setNewAlbumForm({ ...newAlbumForm, allow_share: e.target.checked })}
+                    />
+                    <span>Allow Group Share Link</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newAlbumForm.allow_download}
+                      onChange={(e) => setNewAlbumForm({ ...newAlbumForm, allow_download: e.target.checked })}
+                    />
+                    <span>Allow Photo &amp; Album Downloads</span>
+                  </label>
+                </div>
               </div>
             ) : (
               <div>
@@ -766,7 +881,15 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   checked={photoAllowDownload}
                   onChange={(e) => setPhotoAllowDownload(e.target.checked)}
                 />
-                <span>Allow Visitors / Members to Download These Photos</span>
+                <span>Allow Downloads for These Photos</span>
+              </label>
+              <label className="flex items-center gap-2 px-3 py-2 rounded border ctgm-surface-alt cursor-pointer sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={photoAllowShare}
+                  onChange={(e) => setPhotoAllowShare(e.target.checked)}
+                />
+                <span>Allow Individual Photo Sharing</span>
               </label>
             </div>
 
@@ -836,6 +959,16 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   const albPhotos = imageItems.filter((p) => p.album_id === alb.id);
                   const albPubCount = albPhotos.filter((p) => p.is_published).length;
                   const coverSrc = alb.cover_url || albPhotos[0]?.media_url || null;
+                  const albVisibility: MediaVisibilityStatus =
+                    alb.visibility || (alb.is_published ? 'published' : 'unpublished');
+                  const badgeStyle =
+                    albVisibility === 'published'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : albVisibility === 'members_only'
+                      ? 'bg-sky-100 text-sky-900'
+                      : albVisibility === 'leaders_only'
+                      ? 'bg-purple-100 text-purple-900'
+                      : 'bg-amber-100 text-amber-800';
                   return (
                     <div
                       key={alb.id}
@@ -861,63 +994,92 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                             <div>
                               <div className="font-mono-data text-[11px] ctgm-muted">
                                 {alb.album_date} · {alb.category}
+                                {alb.event_name ? ` · ${alb.event_name}` : ''}
                               </div>
                               <div className="font-serif-editorial text-lg font-semibold">{alb.title}</div>
                             </div>
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                                alb.is_published ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {alb.is_published ? 'Published' : 'Private'}
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase shrink-0 ${badgeStyle}`}>
+                              {albVisibility === 'members_only'
+                                ? 'Members'
+                                : albVisibility === 'leaders_only'
+                                ? 'Leaders'
+                                : albVisibility === 'published'
+                                ? 'Public'
+                                : 'Draft'}
                             </span>
                           </div>
                           {alb.description && <p className="ctgm-muted line-clamp-2">{alb.description}</p>}
                           <div className="ctgm-muted font-mono-data">
-                            {albPhotos.length} total ({albPubCount} published)
+                            {albPhotos.length} total ({albPubCount} active) · DL:{' '}
+                            <strong>{alb.allow_download !== false ? 'On' : 'Off'}</strong> · Share:{' '}
+                            <strong>{alb.allow_share !== false ? 'On' : 'Off'}</strong>
                           </div>
                         </div>
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenAlbumId(alb.id);
-                              setSelectedItemIds([]);
-                            }}
-                            className="px-2.5 py-1 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <FolderOpen className="w-3 h-3" /> Open Photos
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUploadMode('existing');
-                              setSelectedTargetAlbumId(alb.id);
-                              uploadFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }}
-                            className="px-2.5 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
-                          >
-                            + Add Photos
-                          </button>
+                        <div className="space-y-2 pt-1">
                           {canManageMedia && (
-                            <>
+                            <select
+                              aria-label={`Change visibility for ${alb.title}`}
+                              value={albVisibility}
+                              onChange={(e) => changeAlbumVisibility(alb, e.target.value as MediaVisibilityStatus)}
+                              className="w-full px-2.5 py-1.5 rounded border ctgm-surface font-semibold"
+                            >
+                              {(Object.keys(VISIBILITY_LABELS) as MediaVisibilityStatus[]).map((v) => (
+                                <option key={v} value={v}>
+                                  {VISIBILITY_LABELS[v]}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenAlbumId(alb.id);
+                                setSelectedItemIds([]);
+                              }}
+                              className="px-2.5 py-1 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <FolderOpen className="w-3 h-3" /> Open Photos
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUploadMode('existing');
+                                setSelectedTargetAlbumId(alb.id);
+                                uploadFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                              }}
+                              className="px-2.5 py-1 rounded border ctgm-surface font-semibold cursor-pointer"
+                            >
+                              + Add Photos
+                            </button>
+                            {alb.allow_share !== false && (
                               <button
                                 type="button"
-                                onClick={() => toggleAlbumPublish(alb)}
+                                onClick={() => copySharePath(`/media/album/${alb.id}`, alb.title)}
                                 className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
                               >
-                                {alb.is_published ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                                {alb.is_published ? 'Unpublish' : 'Publish'}
+                                <Share2 className="w-3 h-3" /> Copy Link
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingAlbum({ ...alb })}
-                                className="px-2.5 py-1 rounded border ctgm-surface cursor-pointer"
-                              >
-                                <Pencil className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
+                            )}
+                            <a
+                              href={`/media/album/${alb.id}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-3 h-3" /> View
+                            </a>
+                            {canManageMedia && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingAlbum({ ...alb })}
+                                  className="px-2.5 py-1 rounded border ctgm-surface cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
                                 onClick={async () => {
                                   const res = await fetch(`/api/admin/resource?table=media_albums&id=${alb.id}`, {
                                     method: 'DELETE',
@@ -930,12 +1092,13 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                                     await reportError(res, 'Could not delete album.');
                                   }
                                 }}
-                                className="px-2 py-1 rounded text-red-600 cursor-pointer ml-auto"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
+                                  className="px-2 py-1 rounded text-red-600 cursor-pointer ml-auto"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -960,10 +1123,17 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       payload: {
                         title: editingAlbum.title,
                         description: editingAlbum.description,
+                        event_name: editingAlbum.event_name || null,
                         album_date: editingAlbum.album_date,
                         category: editingAlbum.category,
                         cover_url: editingAlbum.cover_url || null,
-                        is_published: editingAlbum.is_published,
+                        visibility: editingAlbum.visibility || (editingAlbum.is_published ? 'published' : 'unpublished'),
+                        is_published:
+                          (editingAlbum.visibility || (editingAlbum.is_published ? 'published' : 'unpublished')) ===
+                            'published' ||
+                          editingAlbum.visibility === 'members_only',
+                        allow_share: editingAlbum.allow_share !== false,
+                        allow_download: editingAlbum.allow_download !== false,
                         updated_at: new Date().toISOString(),
                       },
                     }),
@@ -1010,6 +1180,51 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   onChange={(e) => setEditingAlbum({ ...editingAlbum, description: e.target.value })}
                   className="w-full px-3 py-2 rounded border ctgm-surface"
                 />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    placeholder="Event / Activity Name"
+                    value={editingAlbum.event_name || ''}
+                    onChange={(e) => setEditingAlbum({ ...editingAlbum, event_name: e.target.value })}
+                    className="px-3 py-2 rounded border ctgm-surface"
+                  />
+                  <select
+                    value={editingAlbum.visibility || (editingAlbum.is_published ? 'published' : 'unpublished')}
+                    onChange={(e) => {
+                      const v = e.target.value as MediaVisibilityStatus;
+                      setEditingAlbum({
+                        ...editingAlbum,
+                        visibility: v,
+                        is_published: v === 'published' || v === 'members_only',
+                      });
+                    }}
+                    className="px-3 py-2 rounded border ctgm-surface font-semibold"
+                  >
+                    {(Object.keys(VISIBILITY_LABELS) as MediaVisibilityStatus[]).map((v) => (
+                      <option key={v} value={v}>
+                        {VISIBILITY_LABELS[v]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingAlbum.allow_share !== false}
+                      onChange={(e) => setEditingAlbum({ ...editingAlbum, allow_share: e.target.checked })}
+                    />
+                    <span>Allow Group Album Share Link</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingAlbum.allow_download !== false}
+                      onChange={(e) => setEditingAlbum({ ...editingAlbum, allow_download: e.target.checked })}
+                    />
+                    <span>Allow Album &amp; Photo Downloads</span>
+                  </label>
+                </div>
 
                 <div className="ctgm-surface-alt border rounded p-3 space-y-2.5">
                   <div className="font-semibold">Album Cover Thumbnail (Auto-falls back to 1st photo if blank)</div>
@@ -1121,6 +1336,12 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                 <button type="button" onClick={() => runBulkAction('disable_download')} className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer">
                   Disable Downloads
                 </button>
+                <button type="button" onClick={() => runBulkAction('enable_share')} className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer">
+                  Enable Sharing
+                </button>
+                <button type="button" onClick={() => runBulkAction('disable_share')} className="px-3 py-1 rounded border ctgm-surface font-semibold cursor-pointer">
+                  Disable Sharing
+                </button>
                 <select
                   value={bulkMoveAlbumId}
                   onChange={(e) => setBulkMoveAlbumId(e.target.value)}
@@ -1176,7 +1397,8 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       </div>
                       <div className="font-semibold truncate">{ph.title}</div>
                       <div className="text-[11px] ctgm-muted">
-                        Downloads: <strong>{dlAllowed ? 'Allowed' : 'Disabled'}</strong>
+                        Downloads: <strong>{dlAllowed ? 'Allowed' : 'Disabled'}</strong> · Share:{' '}
+                        <strong>{ph.allow_share !== false ? 'Allowed' : 'Disabled'}</strong>
                       </div>
                     </div>
                     {canManageMedia && (
@@ -1196,6 +1418,14 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                         >
                           {dlAllowed ? <Download className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
                           {dlAllowed ? 'Disable DL' : 'Allow DL'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleSingleShare(ph)}
+                          className="px-2 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Share2 className="w-3 h-3" />
+                          {ph.allow_share !== false ? 'Disable Share' : 'Allow Share'}
                         </button>
                         <button
                           type="button"
@@ -1325,6 +1555,14 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                   />
                   <span>Enable Video Download Button</span>
                 </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={videoFormMeta.allow_share}
+                    onChange={(e) => setVideoFormMeta({ ...videoFormMeta, allow_share: e.target.checked })}
+                  />
+                  <span>Enable Smart Video Share Link</span>
+                </label>
               </div>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -1398,6 +1636,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       visibility: 'published',
                       is_published: true,
                       allow_download: false,
+                      allow_share: true,
                     },
                   }),
                 });
@@ -1511,6 +1750,11 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                     {vid.compression_summary && (
                       <div className="text-[11px] text-emerald-800 font-medium">{vid.compression_summary}</div>
                     )}
+                    <div className="text-[11px] ctgm-muted font-mono-data">
+                      Permalink: /media/video/{vid.id} · Share:{' '}
+                      <strong>{vid.allow_share !== false ? 'Allowed' : 'Disabled'}</strong> · Download:{' '}
+                      <strong>{dlAllowed ? 'Allowed' : 'Disabled'}</strong>
+                    </div>
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       <button
                         type="button"
@@ -1519,6 +1763,23 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       >
                         {vid.is_published ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                         {vid.is_published ? 'Unpublish' : 'Publish'}
+                      </button>
+                      {vid.allow_share !== false && (
+                        <button
+                          type="button"
+                          onClick={() => copySharePath(`/media/video/${vid.id}`, vid.title)}
+                          className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" /> Copy Share Link
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => toggleSingleShare(vid)}
+                        className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Share2 className="w-3 h-3" />
+                        {vid.allow_share !== false ? 'Disable Share' : 'Allow Share'}
                       </button>
                       {isDirect && (
                         <button
@@ -1530,6 +1791,14 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                           {dlAllowed ? 'Disable DL' : 'Allow DL'}
                         </button>
                       )}
+                      <a
+                        href={`/media/video/${vid.id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" /> Preview
+                      </a>
                       <button
                         type="button"
                         onClick={() => setEditingItem({ ...vid })}

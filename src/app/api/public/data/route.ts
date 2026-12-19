@@ -284,9 +284,14 @@ export async function GET(request: Request) {
 
     const visibleAlbums = canViewSection('media')
       ? isLeader
-        ? (albumRows as Array<{ id: string; is_published?: boolean } & Record<string, unknown>>)
-        : (albumRows as Array<{ id: string; is_published?: boolean } & Record<string, unknown>>).filter(
-            (a) => a.is_published === true
+        ? (albumRows as Array<{ id: string; is_published?: boolean; visibility?: string } & Record<string, unknown>>)
+        : (albumRows as Array<{ id: string; is_published?: boolean; visibility?: string } & Record<string, unknown>>).filter(
+            (a) => {
+              const vis = a.visibility || (a.is_published ? 'published' : 'unpublished');
+              if (vis === 'unpublished' || vis === 'leaders_only' || a.is_published !== true) return false;
+              if (vis === 'members_only' && !profile) return false;
+              return true;
+            }
           )
       : [];
     const publishedAlbumIds = new Set(visibleAlbums.map((a) => a.id));

@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
-import { dbQueryOne, isDatabaseConfigured } from '@/lib/db';
+import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
 import { getSessionUserProfile } from '@/lib/auth-server';
-import { getCloudinaryDownloadUrl, sanitizeDownloadFilename } from '@/lib/cloudinary-url';
+import { getCloudinaryDownloadUrl, optimizeCloudinaryUrl, sanitizeDownloadFilename } from '@/lib/cloudinary-url';
+import { resolveVisibilityMode } from '@/lib/media-server';
 import { canAccessStudio } from '@/lib/permissions';
-import type { MediaGalleryItem } from '@/lib/types';
+import { createStoredZip } from '@/lib/zip';
+import type { MediaAlbumItem, MediaGalleryItem } from '@/lib/types';
 
 export async function GET(request: Request) {
   if (!isDatabaseConfigured()) {
@@ -12,6 +14,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const id = searchParams.get('id');
+  const albumId = searchParams.get('albumId');
   const qualityParam = searchParams.get('quality') as
     | '360p'
     | '480p'
@@ -20,14 +23,110 @@ export async function GET(request: Request) {
     | 'compressed'
     | null;
 
+  const profile = await getSessionUserProfile();
+  const isLeader = canAccessStudio(profile);
+
+  // Entire Group Photo Album ZIP download
+  if (albumId) {
+    const album = await dbQueryOne<MediaAlbumItem & Record<string, unknown>>(
+      `select * from public.media_albums where id = $1 limit 1`,
+      [albumId]
+    );
+    if (!album) {
+      return NextResponse.json({ error: 'Album not found.' }, { status: 404 });
+    }
+    const albVis = resolveVisibilityMode(album.visibility, album.is_published);
+    if (!isLeader) {
+      if (albVis === 'unpublished' || albVis === 'leaders_only' || !album.is_published) {
+        return NextResponse.json({ error: 'This album is not publicly available.' }, { status: 403 });
+      }
+      if (albVis === 'members_only' && !profile) {
+        return NextResponse.json({ error: 'Please sign in to download members-only albums.' }, { status: 401 });
+      }
+    }
+    if (!isLeader && album.allow_download === false) {
+      return NextResponse.json({ error: 'Downloading is disabled for this album.' }, { status: 403 });
+    }
+
+    const photos = await dbQuery<MediaGalleryItem & Record<string, unknown>>(
+      `select * from public.media_gallery
+       where album_id = $1 and media_type = 'image'
+       order by media_date desc, created_at asc
+       limit 45`,
+      [albumId]
+    );
+    const allowedPhotos = photos.filter((p) => {
+      if (!isLeader) {
+        const pVis = resolveVisibilityMode(p.visibility, p.is_published);
+        if (pVis === 'unpublished' || pVis === 'leaders_only' || !p.is_published) return false;
+        if (pVis === 'members_only' && !profile) return false;
+        if (p.allow_download === false) return false;
+      }
+      return Boolean(p.media_url);
+    });
+
+    if (allowedPhotos.length === 0) {
+      return NextResponse.json({ error: 'No downloadable photos available in this album.' }, { status: 404 });
+    }
+
+    const entries: Array<{ name: string; data: Uint8Array }> = [];
+    const usedNames = new Set<string>();
+
+    for (let i = 0; i < allowedPhotos.length; i++) {
+      const p = allowedPhotos[i];
+      const src = p.media_url.includes('res.cloudinary.com')
+        ? optimizeCloudinaryUrl(p.media_url, { width: 2000 })
+        : p.media_url;
+      try {
+        const imgRes = await fetch(src);
+        if (!imgRes.ok) continue;
+        const arrBuf = await imgRes.arrayBuffer();
+        let baseName = sanitizeDownloadFilename(p.title, `Photo_${i + 1}`);
+        let candidate = `${baseName}.jpg`;
+        let counter = 2;
+        while (usedNames.has(candidate)) {
+          candidate = `${baseName}_${counter}.jpg`;
+          counter++;
+        }
+        usedNames.add(candidate);
+        entries.push({ name: candidate, data: new Uint8Array(arrBuf) });
+      } catch {
+        // Skip unreachable photo cleanly
+      }
+    }
+
+    if (entries.length === 0) {
+      return NextResponse.json({ error: 'Unable to fetch album photos for download.' }, { status: 502 });
+    }
+
+    const zipBuffer = createStoredZip(entries);
+    const zipFilename = `${sanitizeDownloadFilename(album.title, 'CTGM_Album')}.zip`;
+    return new NextResponse(new Uint8Array(zipBuffer), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${zipFilename}"`,
+        'Content-Length': String(zipBuffer.length),
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
   if (!id) {
-    return NextResponse.json({ error: 'Media id is required.' }, { status: 400 });
+    return NextResponse.json({ error: 'Media id or albumId is required.' }, { status: 400 });
   }
 
   const item = await dbQueryOne<
-    MediaGalleryItem & { album_published?: boolean | null } & Record<string, unknown>
+    MediaGalleryItem & {
+      album_published?: boolean | null;
+      album_visibility?: string | null;
+      album_allow_download?: boolean | null;
+    } & Record<string, unknown>
   >(
-    `select mg.*, ma.is_published as album_published
+    `select mg.*,
+            ma.is_published as album_published,
+            ma.visibility as album_visibility,
+            ma.allow_download as album_allow_download
      from public.media_gallery mg
      left join public.media_albums ma on ma.id = mg.album_id
      where mg.id = $1
@@ -39,23 +138,29 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Media item not found.' }, { status: 404 });
   }
 
-  const profile = await getSessionUserProfile();
-  const isLeader = canAccessStudio(profile);
-  const visibility = item.visibility || (item.is_published ? 'published' : 'unpublished');
+  const itemVis = resolveVisibilityMode(item.visibility, item.is_published);
+  const albumVis = item.album_id
+    ? resolveVisibilityMode(item.album_visibility, item.album_published)
+    : 'published';
 
-  // 1. Check viewing permission first
-  const albumHidden = Boolean(item.album_id) && item.album_published === false;
+  // 1. Check viewing permission first (taking stricter of item and parent album visibility)
   if (!isLeader) {
-    if (visibility === 'unpublished' || visibility === 'leaders_only' || !item.is_published || albumHidden) {
+    if (
+      itemVis === 'unpublished' ||
+      itemVis === 'leaders_only' ||
+      !item.is_published ||
+      albumVis === 'unpublished' ||
+      albumVis === 'leaders_only'
+    ) {
       return NextResponse.json({ error: 'This media item is not publicly available.' }, { status: 403 });
     }
-    if (visibility === 'members_only' && !profile) {
+    if ((itemVis === 'members_only' || albumVis === 'members_only') && !profile) {
       return NextResponse.json({ error: 'Please sign in to access members-only media.' }, { status: 401 });
     }
   }
 
   // 2. Enforce download permission independently of viewing permission
-  if (item.allow_download === false) {
+  if (!isLeader && (item.allow_download === false || (item.album_id && item.album_allow_download === false))) {
     return NextResponse.json(
       { error: 'Downloading is disabled for this media item by CTGM administration.' },
       { status: 403 }

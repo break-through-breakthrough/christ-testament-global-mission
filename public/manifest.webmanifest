@@ -11,6 +11,10 @@
   "theme_color": "#161E2E",
   "orientation": "any",
   "categories": ["religion", "lifestyle", "productivity"],
+  "handle_links": "preferred",
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  },
   "icons": [
     {
       "src": "/icon-192.png",

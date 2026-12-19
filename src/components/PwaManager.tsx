@@ -92,14 +92,14 @@ export function PwaManager() {
   return (
     <>
       {isOffline && (
-        <div className="fixed bottom-4 left-4 z-50 px-3.5 py-2 rounded border shadow-lg ctgm-surface text-xs font-medium flex items-center gap-2 no-print">
+        <div className="fixed bottom-20 lg:bottom-4 left-4 z-50 px-3.5 py-2 rounded border shadow-lg ctgm-surface text-xs font-medium flex items-center gap-2 no-print">
           <WifiOff className="w-4 h-4 text-[#8B6F3E]" />
           <span>Offline Mode — Showing saved ministry content</span>
         </div>
       )}
 
       {!isStandalone && showBanner && (deferredPrompt || isIos) && (
-        <div className="fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-sm z-50 ctgm-surface border shadow-xl rounded-lg p-4 space-y-2.5 no-print safe-bottom">
+        <div className="fixed bottom-20 lg:bottom-4 right-4 left-4 sm:left-auto sm:max-w-sm z-50 ctgm-surface border shadow-xl rounded-lg p-4 space-y-2.5 no-print safe-bottom">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <img src="/icon-192.png" alt="CTGM App Icon" className="w-10 h-10 rounded-lg border shrink-0" />

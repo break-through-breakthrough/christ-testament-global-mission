@@ -128,7 +128,20 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'visibility',
     'created_by',
   ]),
-  media_albums: new Set(['title', 'description', 'album_date', 'category', 'cover_url', 'is_published', 'created_by', 'updated_at']),
+  media_albums: new Set([
+    'title',
+    'description',
+    'event_name',
+    'album_date',
+    'category',
+    'cover_url',
+    'is_published',
+    'visibility',
+    'allow_share',
+    'allow_download',
+    'created_by',
+    'updated_at',
+  ]),
   media_gallery: new Set([
     'album_id',
     'title',
@@ -141,6 +154,7 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'caption',
     'media_date',
     'is_published',
+    'allow_share',
     'allow_download',
     'visibility',
     'processing_status',
@@ -238,6 +252,13 @@ export async function POST(request: Request) {
     }
     if (table === 'ministry_impact' && dataObj.visibility !== undefined && dataObj.approved_for_aggregate === undefined) {
       dataObj.approved_for_aggregate = dataObj.visibility === 'published';
+    }
+    if (table === 'media_albums') {
+      if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
+        dataObj.is_published = dataObj.visibility === 'published' || dataObj.visibility === 'members_only';
+      } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
+        dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
+      }
     }
     if (table === 'media_gallery') {
       if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
@@ -387,6 +408,13 @@ export async function PATCH(request: Request) {
       table === 'organization_settings' ? { ...payload, updated_at: new Date().toISOString() } : { ...payload };
     if (table === 'ministry_impact' && dataObj.visibility !== undefined && dataObj.approved_for_aggregate === undefined) {
       dataObj.approved_for_aggregate = dataObj.visibility === 'published';
+    }
+    if (table === 'media_albums') {
+      if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {
+        dataObj.is_published = dataObj.visibility === 'published' || dataObj.visibility === 'members_only';
+      } else if (dataObj.is_published !== undefined && dataObj.visibility === undefined) {
+        dataObj.visibility = dataObj.is_published ? 'published' : 'unpublished';
+      }
     }
     if (table === 'media_gallery') {
       if (dataObj.visibility !== undefined && dataObj.is_published === undefined) {

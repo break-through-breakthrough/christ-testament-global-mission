@@ -1,16 +1,28 @@
+
 import { NextResponse } from 'next/server';
-import { dbQuery, dbQueryOne, isDatabaseConfigured } from '@/lib/db';
+import {
+  dbQuery,
+  dbQueryOne,
+  isDatabaseConfigured,
+} from '@/lib/db';
 
 export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
-    return NextResponse.json({ ResultCode: 1, ResultDesc: 'Server not configured' }, { status: 503 });
+    return NextResponse.json(
+      { ResultCode: 1, ResultDesc: 'Server not configured' },
+      { status: 503 }
+    );
   }
 
   try {
     const payload = await request.json();
     const stk = payload?.Body?.stkCallback;
-    if (!stk || !stk.CheckoutRequestID) {
-      return NextResponse.json({ ResultCode: 1, ResultDesc: 'Invalid callback payload' }, { status: 400 });
+
+    if (!stk?.CheckoutRequestID) {
+      return NextResponse.json(
+        { ResultCode: 1, ResultDesc: 'Invalid callback payload' },
+        { status: 400 }
+      );
     }
 
     const checkoutRequestId = String(stk.CheckoutRequestID);
@@ -26,72 +38,138 @@ export async function POST(request: Request) {
       event_id: string | null;
       project_id: string | null;
       payment_channel: string;
-    }>(`select * from public.mpesa_transactions where checkout_request_id = $1 limit 1`, [checkoutRequestId]);
+    }>(
+      `SELECT id, status, mpesa_receipt_number, category,
+              amount_kes, event_id, project_id, payment_channel
+       FROM public.mpesa_transactions
+       WHERE checkout_request_id = $1
+       LIMIT 1`,
+      [checkoutRequestId]
+    );
 
     if (!tx) {
-      return NextResponse.json({ ResultCode: 0, ResultDesc: 'Accepted' });
-    }
-
-    if (tx.status === 'confirmed') {
-      return NextResponse.json({ ResultCode: 0, ResultDesc: 'Already processed' });
-    }
-
-    if (resultCode === 0) {
-      const items: Array<{ Name: string; Value?: string | number }> = stk.CallbackMetadata?.Item || [];
-      const receipt = items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value?.toString().trim() || '';
-
-      await dbQuery(
-        `update public.mpesa_transactions
-         set status = 'confirmed', mpesa_receipt_number = $1, result_desc = $2, treasurer_verified = true, updated_at = now()
-         where id = $3`,
-        [receipt || null, resultDesc, tx.id]
+      // Do not silently acknowledge an unmatched payment.
+      return NextResponse.json(
+        { ResultCode: 1, ResultDesc: 'Transaction not found' },
+        { status: 404 }
       );
+    }
 
-      if (receipt) {
-        const existingCollection = await dbQueryOne<{ id: string }>(
-          `select id from public.financial_collections where reference = $1 limit 1`,
-          [receipt]
+    if (resultCode !== 0) {
+      if (tx.status !== 'confirmed') {
+        await dbQuery(
+          `UPDATE public.mpesa_transactions
+           SET status = $1,
+               result_desc = $2,
+               updated_at = NOW()
+           WHERE id = $3`,
+          [
+            resultCode === 1032 ? 'cancelled' : 'failed',
+            resultDesc,
+            tx.id,
+          ]
         );
-
-        if (!existingCollection) {
-          const mappedCategory = [
-            'Missions',
-            'Evangelism',
-            'Conferences',
-            'Projects',
-            'Offerings',
-            'Donations',
-            'Fundraising',
-          ].includes(tx.category)
-            ? tx.category
-            : 'Other';
-
-          await dbQuery(
-            `insert into public.financial_collections
-               (collection_date, category, amount_kes, event_id, project_id, payment_method, reference, treasurer_responsible, verified, remarks)
-             values ($1,$2,$3,$4,$5,$6,$7,'Safaricom Daraja Verified',true,$8)`,
-            [
-              new Date().toISOString().slice(0, 10),
-              mappedCategory,
-              tx.amount_kes,
-              tx.event_id || null,
-              tx.project_id || null,
-              tx.payment_channel,
-              receipt,
-              `Auto-verified via Daraja Callback (${resultDesc})`,
-            ]
-          );
-        }
       }
-    } else {
-      await dbQuery(
-        `update public.mpesa_transactions set status = $1, result_desc = $2, updated_at = now() where id = $3`,
-        [resultCode === 1032 ? 'cancelled' : 'failed', resultDesc, tx.id]
+
+      return NextResponse.json({
+        ResultCode: 0,
+        ResultDesc: 'Failed or cancelled payment recorded',
+      });
+    }
+
+    const items: Array<{
+      Name: string;
+      Value?: string | number;
+    }> = stk.CallbackMetadata?.Item || [];
+
+    const getValue = (name: string) =>
+      items.find((item) => item.Name === name)?.Value;
+
+    const receipt = String(getValue('MpesaReceiptNumber') || '').trim();
+    const paidAmount = Number(getValue('Amount'));
+
+    if (!receipt) {
+      return NextResponse.json(
+        { ResultCode: 1, ResultDesc: 'Successful callback has no receipt number' },
+        { status: 400 }
       );
     }
 
-    return NextResponse.json({ ResultCode: 0, ResultDesc: 'Callback processed' });
-  } catch {
-    return NextResponse.json({ ResultCode: 1, ResultDesc: 'Callback error' }, { status: 500 });
+    if (!Number.isFinite(paidAmount) || paidAmount !== Number(tx.amount_kes)) {
+      return NextResponse.json(
+        { ResultCode: 1, ResultDesc: 'Payment amount does not match transaction' },
+        { status: 400 }
+      );
+    }
+
+    // Confirm the transaction and save its Safaricom receipt.
+    await dbQuery(
+      `UPDATE public.mpesa_transactions
+       SET status = 'confirmed',
+           mpesa_receipt_number = $1,
+           result_desc = $2,
+           treasurer_verified = TRUE,
+           updated_at = NOW()
+       WHERE id = $3`,
+      [receipt, resultDesc, tx.id]
+    );
+
+    // Check whether this receipt is already in CTGM financial records.
+    const existingCollection = await dbQueryOne<{ id: string }>(
+      `SELECT id
+       FROM public.financial_collections
+       WHERE reference = $1
+       LIMIT 1`,
+      [receipt]
+    );
+
+    if (!existingCollection) {
+      const allowedCategories = [
+        'Missions',
+        'Evangelism',
+        'Conferences',
+        'Projects',
+        'Offerings',
+        'Donations',
+        'Fundraising',
+      ];
+
+      const mappedCategory = allowedCategories.includes(tx.category)
+        ? tx.category
+        : 'Other';
+
+      await dbQuery(
+        `INSERT INTO public.financial_collections
+          (collection_date, category, amount_kes, event_id,
+           project_id, payment_method, reference,
+           treasurer_responsible, verified, remarks)
+         VALUES
+          ($1, $2, $3, $4, $5, $6, $7,
+           'Safaricom Daraja Verified', TRUE, $8)`,
+        [
+          new Date().toISOString().slice(0, 10),
+          mappedCategory,
+          paidAmount,
+          tx.event_id || null,
+          tx.project_id || null,
+          tx.payment_channel,
+          receipt,
+          `Automatically verified through Safaricom Daraja. ${resultDesc}`,
+        ]
+      );
+    }
+
+    return NextResponse.json({
+      ResultCode: 0,
+      ResultDesc: 'Payment successfully verified and recorded',
+    });
+
+  } catch (error) {
+    console.error('CTGM M-Pesa callback error:', error);
+
+    return NextResponse.json(
+      { ResultCode: 1, ResultDesc: 'Callback processing failed' },
+      { status: 500 }
+    );
   }
 }

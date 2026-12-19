@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
 
@@ -116,6 +117,7 @@ export default function GivingPage() {
       <SiteHeader />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 space-y-8">
+        <Breadcrumbs items={[{ label: 'M-Pesa Giving' }]} backHref="/" backLabel="Home" />
         <div className="border-b pb-6" style={{ borderColor: 'var(--ctgm-border)' }}>
           <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
             Stewardship & Partnership

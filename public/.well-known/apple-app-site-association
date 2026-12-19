@@ -1,0 +1,11 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "ORG_CTGM_TEAM.org.ctgm.ministry",
+        "paths": ["/media/video/*", "/media/album/*", "/sermons/*", "/events/*"]
+      }
+    ]
+  }
+}

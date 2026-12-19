@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { usePortal } from './PortalContext';
 import { MinistryLogo } from './MinistryLogo';
@@ -11,11 +12,16 @@ export function AuthDialog({
   open,
   onClose,
   defaultMode = 'signin',
+  redirectTo,
+  lockToMemberPortal = false,
 }: {
   open: boolean;
   onClose: () => void;
   defaultMode?: 'signin' | 'register' | 'recovery';
+  redirectTo?: string;
+  lockToMemberPortal?: boolean;
 }) {
+  const router = useRouter();
   const { organization, dbConfigured, refresh } = usePortal();
   const [portalGroup, setPortalGroup] = useState<'members' | 'leadership' | 'quick_pin'>('members');
   const [mode, setMode] = useState<'signin' | 'register' | 'recovery'>(defaultMode);
@@ -87,7 +93,11 @@ export function AuthDialog({
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Sign-in failed.');
         await refresh();
+        router.refresh();
         onClose();
+        if (redirectTo && redirectTo.startsWith('/')) {
+          router.push(redirectTo);
+        }
       } else if (mode === 'register') {
         const res = await fetch('/api/auth/register', {
           method: 'POST',
@@ -104,7 +114,11 @@ export function AuthDialog({
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Registration failed.');
         await refresh();
+        router.refresh();
         onClose();
+        if (redirectTo && redirectTo.startsWith('/')) {
+          router.push(redirectTo);
+        }
       } else {
         setNotice(
           'To reset an email account password, sign in and update it in Profile & My Notes or contact a Senior Administrator to update your access.'
@@ -146,6 +160,7 @@ export function AuthDialog({
 
         <div className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
           {/* 3-way portal separation: Members/Viewers | Leadership Login | Manager Quick PIN */}
+          {!lockToMemberPortal && (
           <div className="grid grid-cols-3 gap-1.5 p-1 rounded ctgm-surface-alt border text-[11px] font-semibold">
             <button
               type="button"
@@ -187,6 +202,7 @@ export function AuthDialog({
               Quick PIN (Manager)
             </button>
           </div>
+          )}
 
           {error && (
             <div className="p-3 rounded border border-red-300 bg-red-50 text-red-800 text-xs">{error}</div>

@@ -5,6 +5,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { usePortal } from '@/components/PortalContext';
 import { MinistryLogo } from '@/components/MinistryLogo';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
 
 export default function AboutPage() {
   const { organization, prayerRequests } = usePortal();
@@ -63,6 +64,7 @@ export default function AboutPage() {
       <SiteHeader />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 space-y-12">
+        <Breadcrumbs items={[{ label: 'About, Prayer & Contact' }]} backHref="/" backLabel="Home" />
         {/* About Header */}
         <section className="ctgm-surface border rounded p-7 sm:p-10 space-y-6">
           <div className="flex items-center gap-4">
@@ -115,7 +117,7 @@ export default function AboutPage() {
         </section>
 
         {/* Contact Section (Strict Phone Privacy: Only Official Further Information Number) */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <section id="contact" className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           <div className="ctgm-surface border rounded p-6 space-y-4 h-fit">
             <h2 className="font-serif-editorial text-2xl font-semibold">Official Contact Details</h2>
             <p className="text-xs ctgm-muted">

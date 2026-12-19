@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { BookmarkPlus, ExternalLink, Search } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { usePortal } from '@/components/PortalContext';
 import { CommentsSection } from '@/components/CommentsSection';
 
@@ -55,6 +56,14 @@ export default function SermonsPage() {
       <SiteHeader />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-10 space-y-8">
+        <Breadcrumbs
+          items={[
+            { label: 'Home', href: '/' },
+            { label: 'Sermons & Updates' },
+          ]}
+          backHref="/"
+          backLabel="Home"
+        />
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b pb-6" style={{ borderColor: 'var(--ctgm-border)' }}>
           <div>
             <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>

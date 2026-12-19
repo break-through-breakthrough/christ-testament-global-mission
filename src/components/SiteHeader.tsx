@@ -3,11 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Menu, X, Shield, User as UserIcon, LogOut } from 'lucide-react';
+import { Menu, X, Shield, User as UserIcon, LogOut, Search } from 'lucide-react';
 import { MinistryLogo } from './MinistryLogo';
 import { usePortal } from './PortalContext';
 import { canAccessStudio } from '@/lib/permissions';
 import { AuthDialog } from './AuthDialog';
+import { GlobalSearchModal } from './GlobalSearchModal';
 
 const NAV_LINKS = [
   { href: '/', label: 'Home' },
@@ -25,6 +26,7 @@ export function SiteHeader() {
   const { organization, user, signOut } = usePortal();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
     const closeOnResize = () => {
@@ -83,6 +85,16 @@ export function SiteHeader() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search CTGM content"
+              title="Search sermons, videos, photos, events & scriptures"
+              className="p-2 rounded border border-white/15 text-slate-200 hover:text-white hover:border-[#C6A464] hover:bg-white/10 transition cursor-pointer"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
             <Link
               href="/studio"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/20 text-xs font-medium text-slate-200 hover:text-white hover:border-[#C6A464] transition"
@@ -189,6 +201,7 @@ export function SiteHeader() {
       </header>
 
       <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
+      <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
     </>
   );
 }

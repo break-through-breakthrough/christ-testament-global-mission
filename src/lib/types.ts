@@ -295,10 +295,14 @@ export interface MediaAlbumItem {
   id: string;
   title: string;
   description?: string | null;
+  event_name?: string | null;
   album_date: string;
   category: string;
   cover_url?: string | null;
   is_published: boolean;
+  visibility?: MediaVisibilityStatus;
+  allow_share?: boolean;
+  allow_download?: boolean;
 }
 
 export type MediaVisibilityStatus = 'published' | 'members_only' | 'leaders_only' | 'unpublished';
@@ -324,6 +328,7 @@ export interface MediaGalleryItem {
   caption?: string | null;
   media_date: string;
   is_published: boolean;
+  allow_share?: boolean;
   allow_download?: boolean;
   visibility?: MediaVisibilityStatus;
   processing_status?: 'uploading' | 'processing' | 'ready' | 'failed';

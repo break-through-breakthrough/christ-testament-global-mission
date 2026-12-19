@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -11,17 +11,22 @@ import {
   Film,
   FolderOpen,
   Image as ImageIcon,
+  Images,
   Lock,
+  Share2,
   X,
 } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
+import { ShareSheet } from '@/components/ShareSheet';
 import { usePortal } from '@/components/PortalContext';
 import {
   buildVideoVariantsForMetadata,
   getCloudinaryVideoThumbnailUrl,
   optimizeCloudinaryUrl,
 } from '@/lib/cloudinary-url';
+import { buildMediaShareUrl } from '@/lib/site-config';
 import type { MediaGalleryItem } from '@/lib/types';
 
 const MEDIA_CATEGORIES = [
@@ -57,12 +62,30 @@ function formatFileSize(bytes?: number | null): string {
 
 export default function MediaPage() {
   const { mediaAlbums, media, organization } = usePortal();
-  const [tab, setTab] = useState<'photos' | 'videos'>('photos');
+  const [tab, setTab] = useState<'albums' | 'photos' | 'videos'>('photos');
   const [photoCat, setPhotoCat] = useState('All');
   const [videoCat, setVideoCat] = useState('All');
   const [openAlbumId, setOpenAlbumId] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [videoQualities, setVideoQualities] = useState<Record<string, '360p' | '480p' | '720p' | '1080p'>>({});
+  const [shareTarget, setShareTarget] = useState<{
+    title: string;
+    description?: string | null;
+    url: string;
+    kindLabel: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const syncTab = () => {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      if (t === 'albums' || t === 'photos' || t === 'videos') {
+        setTab(t);
+      }
+    };
+    syncTab();
+    window.addEventListener('popstate', syncTab);
+    return () => window.removeEventListener('popstate', syncTab);
+  }, []);
 
   const publishedAlbums = mediaAlbums.filter(
     (a) => a.is_published && (photoCat === 'All' || a.category === photoCat)
@@ -88,6 +111,8 @@ export default function MediaPage() {
       (videoCat === 'All' || m.category === videoCat)
   );
 
+  const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+
   const renderPhotoDownloadButton = (item: MediaGalleryItem, compact = false) => {
     if (item.allow_download === false) {
       return (
@@ -102,9 +127,7 @@ export default function MediaPage() {
         download
         onClick={(e) => e.stopPropagation()}
         className={`inline-flex items-center gap-1.5 rounded font-semibold transition cursor-pointer ${
-          compact
-            ? 'px-2.5 py-1 text-[11px] ctgm-btn-primary'
-            : 'px-3.5 py-2 text-xs ctgm-btn-accent'
+          compact ? 'px-2.5 py-1 text-[11px] ctgm-btn-primary' : 'px-3.5 py-2 text-xs ctgm-btn-accent'
         }`}
       >
         <Download className="w-3.5 h-3.5" /> Download Photo
@@ -117,13 +140,22 @@ export default function MediaPage() {
       <SiteHeader />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-10 space-y-8">
+        <Breadcrumbs
+          items={[
+            { label: 'Home', href: '/' },
+            { label: 'Media' },
+          ]}
+          backHref="/"
+          backLabel="Home"
+        />
+
         <div
           className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b pb-6"
           style={{ borderColor: 'var(--ctgm-border)' }}
         >
           <div>
             <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-              Photos, Albums &amp; Compressed Video Library
+              Group Photos, Photographs &amp; Compressed Video Library
             </div>
             <h1 className="font-serif-editorial text-3xl sm:text-4xl font-semibold mt-1">
               CTGM Media Gallery
@@ -160,12 +192,27 @@ export default function MediaPage() {
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
           <button
             type="button"
-            onClick={() => setTab('photos')}
+            onClick={() => {
+              setTab('photos');
+              setOpenAlbumId(null);
+            }}
             className={`px-4 py-2 rounded border inline-flex items-center gap-1.5 cursor-pointer ${
               tab === 'photos' ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
             }`}
           >
             <ImageIcon className="w-3.5 h-3.5" /> Photo Gallery ({publishedPhotos.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('albums');
+              setOpenAlbumId(null);
+            }}
+            className={`px-4 py-2 rounded border inline-flex items-center gap-1.5 cursor-pointer ${
+              tab === 'albums' ? 'ctgm-btn-primary border-transparent' : 'ctgm-surface'
+            }`}
+          >
+            <Images className="w-3.5 h-3.5" /> Group Photos ({publishedAlbums.length})
           </button>
           <button
             type="button"
@@ -178,8 +225,8 @@ export default function MediaPage() {
           </button>
         </div>
 
-        {/* PHOTO GALLERY */}
-        {tab === 'photos' && (
+        {/* GROUP PHOTOS & PHOTO GALLERY */}
+        {(tab === 'photos' || tab === 'albums') && (
           <section className="space-y-6">
             {!activeAlbum ? (
               <>
@@ -200,50 +247,104 @@ export default function MediaPage() {
 
                 {publishedAlbums.length > 0 && (
                   <div className="space-y-3">
-                    <h2 className="font-serif-editorial text-2xl font-semibold">Photo Albums &amp; Collections</h2>
+                    <h2 className="font-serif-editorial text-2xl font-semibold">Group Photo Albums &amp; Collections</h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                       {publishedAlbums.map((alb) => {
                         const albPhotos = publishedPhotos.filter((p) => p.album_id === alb.id);
                         const cover = alb.cover_url || albPhotos[0]?.media_url;
+                        const canShareAlb = alb.allow_share !== false;
                         return (
-                          <button
+                          <div
                             key={alb.id}
-                            type="button"
-                            onClick={() => setOpenAlbumId(alb.id)}
-                            className="text-left ctgm-surface border rounded overflow-hidden cursor-pointer hover:shadow-md transition"
+                            className="ctgm-surface border rounded overflow-hidden flex flex-col justify-between hover:shadow-md transition"
                           >
-                            {cover ? (
-                              <img
-                                src={optimizeCloudinaryUrl(cover, { width: 800 })}
-                                alt={alb.title}
-                                className="w-full h-52 object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-52 ctgm-surface-alt flex items-center justify-center ctgm-muted text-xs">
-                                <FolderOpen className="w-6 h-6 mr-2" /> Photo Album
+                            <button
+                              type="button"
+                              onClick={() => setOpenAlbumId(alb.id)}
+                              className="text-left cursor-pointer"
+                            >
+                              {cover ? (
+                                <img
+                                  src={optimizeCloudinaryUrl(cover, { width: 800 })}
+                                  alt={alb.title}
+                                  className="w-full h-52 object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-52 ctgm-surface-alt flex items-center justify-center ctgm-muted text-xs">
+                                  <FolderOpen className="w-6 h-6 mr-2" /> Group Photo Album
+                                </div>
+                              )}
+                              <div className="p-4 space-y-1">
+                                <div
+                                  className="flex justify-between items-center text-[11px] font-semibold uppercase tracking-wider"
+                                  style={{ color: 'var(--ctgm-secondary)' }}
+                                >
+                                  <span>
+                                    {alb.category} · {alb.album_date}
+                                  </span>
+                                  <span className="font-mono-data">{albPhotos.length} photos</span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-serif-editorial text-xl font-semibold">{alb.title}</span>
+                                  {alb.visibility === 'members_only' && (
+                                    <span className="px-1.5 py-0.5 rounded ctgm-surface-alt text-[10px] font-semibold">
+                                      Members
+                                    </span>
+                                  )}
+                                </div>
+                                {alb.description && <p className="text-xs ctgm-muted line-clamp-2">{alb.description}</p>}
                               </div>
-                            )}
-                            <div className="p-4 space-y-1">
-                              <div
-                                className="flex justify-between items-center text-[11px] font-semibold uppercase tracking-wider"
-                                style={{ color: 'var(--ctgm-secondary)' }}
-                              >
-                                <span>
-                                  {alb.category} · {alb.album_date}
-                                </span>
-                                <span className="font-mono-data">{albPhotos.length} photos</span>
+                            </button>
+
+                            <div
+                              className="px-4 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
+                              style={{ borderColor: 'var(--ctgm-border)' }}
+                            >
+                              <Link href={`/media/album/${alb.id}`} className="underline font-semibold">
+                                Open Album Page
+                              </Link>
+                              <div className="flex items-center gap-2">
+                                {canShareAlb && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShareTarget({
+                                        title: alb.title,
+                                        description: alb.description,
+                                        url: buildMediaShareUrl('album', alb.id, origin),
+                                        kindLabel: 'Group Album',
+                                      })
+                                    }
+                                    className="px-2.5 py-1 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Share2 className="w-3 h-3" /> Share
+                                  </button>
+                                )}
+                                {alb.allow_download !== false && albPhotos.length > 0 && (
+                                  <a
+                                    href={`/api/media/download?albumId=${encodeURIComponent(alb.id)}`}
+                                    download
+                                    className="px-2.5 py-1 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <Download className="w-3 h-3" /> ZIP
+                                  </a>
+                                )}
                               </div>
-                              <div className="font-serif-editorial text-xl font-semibold">{alb.title}</div>
-                              {alb.description && <p className="text-xs ctgm-muted line-clamp-2">{alb.description}</p>}
                             </div>
-                          </button>
+                          </div>
                         );
                       })}
                     </div>
                   </div>
                 )}
 
-                {photos.filter((p) => !p.album_id).length > 0 || publishedAlbums.length === 0 ? (
+                {tab === 'albums' && publishedAlbums.length === 0 && (
+                  <div className="ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
+                    No public or accessible group photo albums available yet.
+                  </div>
+                )}
+
+                {tab === 'photos' && (photos.filter((p) => !p.album_id).length > 0 || publishedAlbums.length === 0) ? (
                   <div className="space-y-3">
                     {publishedAlbums.length > 0 && (
                       <h2 className="font-serif-editorial text-xl font-semibold">Additional Gallery Photos</h2>
@@ -316,6 +417,33 @@ export default function MediaPage() {
                       {activeAlbum.description ? ` — ${activeAlbum.description}` : ''}
                     </p>
                   </div>
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    {activeAlbum.allow_share !== false && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShareTarget({
+                            title: activeAlbum.title,
+                            description: activeAlbum.description,
+                            url: buildMediaShareUrl('album', activeAlbum.id, origin),
+                            kindLabel: 'Group Album',
+                          })
+                        }
+                        className="px-3.5 py-2 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Share2 className="w-3.5 h-3.5" /> Share Album
+                      </button>
+                    )}
+                    {activeAlbum.allow_download !== false && photos.length > 0 && (
+                      <a
+                        href={`/api/media/download?albumId=${encodeURIComponent(activeAlbum.id)}`}
+                        download
+                        className="px-3.5 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Download Album (.zip)
+                      </a>
+                    )}
+                  </div>
                 </div>
 
                 {photos.length > 0 ? (
@@ -379,7 +507,8 @@ export default function MediaPage() {
               {videos.length > 0 ? (
                 videos.map((v) => {
                   const isCloudinaryOrDirectVideo =
-                    v.media_url.includes('res.cloudinary.com') || /\.(mp4|mov|webm|m4v)(\?|$)/i.test(v.media_url);
+                    v.media_url.includes('res.cloudinary.com') ||
+                    /\.(mp4|mov|webm|m4v|3gp)(\?|$)/i.test(v.media_url);
                   const ytEmbed = !isCloudinaryOrDirectVideo ? getYouTubeEmbedUrl(v.media_url) : null;
 
                   const variants =
@@ -400,7 +529,10 @@ export default function MediaPage() {
                     getCloudinaryVideoThumbnailUrl(v.media_url, 960);
 
                   return (
-                    <div key={v.id} className="ctgm-surface border rounded overflow-hidden p-5 space-y-3 flex flex-col justify-between">
+                    <div
+                      key={v.id}
+                      className="ctgm-surface border rounded overflow-hidden p-5 space-y-3 flex flex-col justify-between"
+                    >
                       <div className="space-y-3">
                         {isCloudinaryOrDirectVideo ? (
                           <div className="aspect-video rounded overflow-hidden bg-black">
@@ -417,12 +549,7 @@ export default function MediaPage() {
                           </div>
                         ) : ytEmbed ? (
                           <div className="aspect-video rounded overflow-hidden bg-black">
-                            <iframe
-                              src={ytEmbed}
-                              title={v.title}
-                              className="w-full h-full"
-                              allowFullScreen
-                            />
+                            <iframe src={ytEmbed} title={v.title} className="w-full h-full" allowFullScreen />
                           </div>
                         ) : null}
 
@@ -437,7 +564,9 @@ export default function MediaPage() {
                             </span>
                           )}
                         </div>
-                        <h3 className="font-serif-editorial text-xl font-semibold">{v.title}</h3>
+                        <Link href={`/media/video/${v.id}`} className="block font-serif-editorial text-xl font-semibold hover:underline">
+                          {v.title}
+                        </Link>
                         {v.caption && <p className="text-xs ctgm-muted">{v.caption}</p>}
                       </div>
 
@@ -467,30 +596,49 @@ export default function MediaPage() {
                           </div>
                         )}
 
-                        {isCloudinaryOrDirectVideo ? (
-                          v.allow_download === false ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] ctgm-muted">
-                              <Lock className="w-3.5 h-3.5" /> Viewing Only (Downloads Disabled)
-                            </span>
+                        <div className="flex flex-wrap items-center gap-2 ml-auto">
+                          {v.allow_share !== false && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShareTarget({
+                                  title: v.title,
+                                  description: v.caption,
+                                  url: buildMediaShareUrl('video', v.id, origin),
+                                  kindLabel: 'Video',
+                                })
+                              }
+                              className="px-3 py-1.5 rounded ctgm-btn-primary font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Share2 className="w-3.5 h-3.5" /> Share
+                            </button>
+                          )}
+
+                          {isCloudinaryOrDirectVideo ? (
+                            v.allow_download === false ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] ctgm-muted">
+                                <Lock className="w-3.5 h-3.5" /> Viewing Only
+                              </span>
+                            ) : (
+                              <a
+                                href={`/api/media/download?id=${encodeURIComponent(v.id)}&quality=${activeQuality}`}
+                                download
+                                className="px-3.5 py-1.5 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
+                              >
+                                <Download className="w-3.5 h-3.5" /> Download ({activeQuality})
+                              </a>
+                            )
                           ) : (
                             <a
-                              href={`/api/media/download?id=${encodeURIComponent(v.id)}&quality=${activeQuality}`}
-                              download
-                              className="px-3.5 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
+                              href={v.media_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 font-semibold underline"
                             >
-                              <Download className="w-3.5 h-3.5" /> Download Video ({activeQuality})
+                              Open on {v.platform || 'Platform'} <ExternalLink className="w-3.5 h-3.5" />
                             </a>
-                          )
-                        ) : (
-                          <a
-                            href={v.media_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 font-semibold underline"
-                          >
-                            Open on {v.platform || 'Platform'} <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        )}
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -559,6 +707,14 @@ export default function MediaPage() {
         </div>
       )}
 
+      <ShareSheet
+        open={shareTarget !== null}
+        onClose={() => setShareTarget(null)}
+        title={shareTarget?.title || ''}
+        description={shareTarget?.description}
+        shareUrl={shareTarget?.url || ''}
+        kindLabel={shareTarget?.kindLabel || 'Media'}
+      />
       <SiteFooter />
     </div>
   );

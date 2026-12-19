@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { PortalProvider } from '@/components/PortalContext';
 import { PwaManager } from '@/components/PwaManager';
+import { MobileBottomNav } from '@/components/MobileBottomNav';
 
 export const metadata: Metadata = {
   title: 'Christ Testament Global Mission | Official Ministry & Stewardship Portal',
@@ -42,7 +43,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <PortalProvider>
-          {children}
+          <div className="pb-20 lg:pb-0">{children}</div>
+          <MobileBottomNav />
           <PwaManager />
         </PortalProvider>
       </body>

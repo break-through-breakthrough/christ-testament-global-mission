@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Printer, Search } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
@@ -21,7 +22,30 @@ export default function MinistryPage() {
   } = usePortal();
 
   const canSeeFinance = isFinanceOfficer(user);
-  const [tab, setTab] = useState<'leaders' | 'projects' | 'attendance' | 'impact'>('leaders');
+  const [tab, setTab] = useState<'leaders' | 'departments' | 'projects' | 'attendance' | 'impact'>('leaders');
+
+  useEffect(() => {
+    const syncTab = () => {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      if (t === 'leaders' || t === 'departments' || t === 'projects' || t === 'attendance' || t === 'impact') {
+        setTab(t);
+      }
+    };
+    syncTab();
+    window.addEventListener('popstate', syncTab);
+    return () => window.removeEventListener('popstate', syncTab);
+  }, []);
+
+  const departmentGroups = useMemo(() => {
+    const map = new Map<string, typeof leaders>();
+    for (const l of leaders) {
+      const dept = l.department || 'General Ministry';
+      const arr = map.get(dept) || [];
+      arr.push(l);
+      map.set(dept, arr);
+    }
+    return Array.from(map.entries());
+  }, [leaders]);
   const [attSearch, setAttSearch] = useState('');
   const [attDate, setAttDate] = useState('');
   const [attMission, setAttMission] = useState('');
@@ -52,6 +76,14 @@ export default function MinistryPage() {
       <SiteHeader />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-10 space-y-8">
+        <Breadcrumbs
+          items={[
+            { label: 'Home', href: '/' },
+            { label: 'Ministry & Impact' },
+          ]}
+          backHref="/"
+          backLabel="Home"
+        />
         <div className="border-b pb-6" style={{ borderColor: 'var(--ctgm-border)' }}>
           <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
             Organization & Stewardship
@@ -64,6 +96,7 @@ export default function MinistryPage() {
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
           {[
             { id: 'leaders', label: 'Leadership Hierarchy' },
+            { id: 'departments', label: 'Departments' },
             { id: 'projects', label: 'Ministry Projects' },
             { id: 'attendance', label: 'Daily Attendance Register' },
             { id: 'impact', label: 'Missions & Impact' },
@@ -126,6 +159,34 @@ export default function MinistryPage() {
             ) : (
               <div className="ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
                 No leadership directory entries yet. Administrators can add and rank leaders in Leadership Studio.
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 1b. DEPARTMENTS */}
+        {tab === 'departments' && (
+          <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {departmentGroups.length > 0 ? (
+              departmentGroups.map(([deptName, deptLeaders]) => (
+                <div key={deptName} className="ctgm-surface border rounded p-6 space-y-3">
+                  <div className="text-xs uppercase tracking-widest font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
+                    Ministry Department
+                  </div>
+                  <h2 className="font-serif-editorial text-2xl font-semibold">{deptName}</h2>
+                  <div className="space-y-2 text-xs">
+                    {deptLeaders.map((dl) => (
+                      <div key={dl.id} className="ctgm-surface-alt border rounded p-3">
+                        <div className="font-semibold">{dl.full_name} — {dl.official_position}</div>
+                        {dl.responsibilities && <p className="ctgm-muted mt-1">{dl.responsibilities}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="md:col-span-2 ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">
+                No department details configured yet.
               </div>
             )}
           </section>

@@ -339,6 +339,10 @@ const BOOTSTRAP_STATEMENTS: string[] = [
     updated_at timestamptz not null default now()
   )`,
   `alter table public.media_albums add column if not exists is_published boolean not null default false`,
+  `alter table public.media_albums add column if not exists event_name text`,
+  `alter table public.media_albums add column if not exists visibility text not null default 'unpublished'`,
+  `alter table public.media_albums add column if not exists allow_share boolean not null default true`,
+  `alter table public.media_albums add column if not exists allow_download boolean not null default true`,
   `create table if not exists public.media_gallery (
     id uuid primary key default gen_random_uuid(),
     album_id uuid references public.media_albums(id) on delete set null,
@@ -368,6 +372,7 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.media_gallery add column if not exists file_bytes bigint`,
   `alter table public.media_gallery add column if not exists format text`,
   `alter table public.media_gallery add column if not exists video_variants jsonb not null default '{}'::jsonb`,
+  `alter table public.media_gallery add column if not exists allow_share boolean not null default true`,
   `create table if not exists public.leadership_minutes (
     id uuid primary key default gen_random_uuid(),
     meeting_title text not null,
@@ -519,8 +524,11 @@ export async function ensureDbSchema(): Promise<void> {
         `select (
           exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'is_published')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'allow_download')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'allow_share')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'video_variants')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'is_published')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'visibility')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'allow_download')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'last_login_at')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'security_settings' and column_name = 'vapid_public_key')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'organization_settings' and column_name = 'section_visibility')

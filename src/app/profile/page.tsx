@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Plus, Trash2, Search } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { usePortal } from '@/components/PortalContext';
 import { ROLE_LABELS } from '@/lib/permissions';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
@@ -14,6 +15,15 @@ import { PushNotificationsPanel } from '@/components/PushNotificationsPanel';
 export default function ProfileNotesPage() {
   const { user, notes, refresh, signOut, dbConfigured } = usePortal();
   const [authOpen, setAuthOpen] = useState(false);
+  const [redirectTo, setRedirectTo] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    const r = new URLSearchParams(window.location.search).get('redirect');
+    if (r && r.startsWith('/')) {
+      setRedirectTo(r);
+      if (!user) setAuthOpen(true);
+    }
+  }, [user]);
 
   const [fullName, setFullName] = useState(user?.full_name || '');
   const [notificationsEnabled, setNotificationsEnabled] = useState(user?.notifications_enabled ?? true);
@@ -112,6 +122,14 @@ export default function ProfileNotesPage() {
       <SiteHeader />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-10">
+        <Breadcrumbs
+          items={[
+            { label: 'Home', href: '/' },
+            { label: 'Account & Profile' },
+          ]}
+          backHref="/"
+          backLabel="Home"
+        />
         {!user ? (
           <div className="ctgm-surface border rounded p-8 max-w-lg mx-auto text-center space-y-4">
             <h1 className="font-serif-editorial text-3xl font-semibold">Profile & Private My Notes</h1>
@@ -130,7 +148,7 @@ export default function ProfileNotesPage() {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             {/* Profile Column */}
             <div className="space-y-6">
-              <div className="ctgm-surface border rounded p-6 space-y-4">
+              <div id="account" className="ctgm-surface border rounded p-6 space-y-4">
                 <div className="flex items-center gap-4">
                   {user.avatar_url ? (
                     <img src={optimizeCloudinaryUrl(user.avatar_url, { width: 240 })} alt={user.full_name} className="w-16 h-16 rounded object-cover border" />
@@ -155,7 +173,7 @@ export default function ProfileNotesPage() {
 
                 {profileMsg && <div className="p-2.5 rounded border ctgm-surface-alt text-xs">{profileMsg}</div>}
 
-                <form onSubmit={handleSaveProfile} className="space-y-3">
+                <form id="settings" onSubmit={handleSaveProfile} className="space-y-3">
                   <div>
                     <label className="block text-xs font-medium mb-1">Full Name</label>
                     <input
@@ -202,11 +220,13 @@ export default function ProfileNotesPage() {
                 </button>
               </div>
 
-              <PushNotificationsPanel />
+              <div id="notifications">
+                <PushNotificationsPanel />
+              </div>
             </div>
 
             {/* Private My Notes Column */}
-            <div className="lg:col-span-2 space-y-6">
+            <div id="notes" className="lg:col-span-2 space-y-6">
               <form onSubmit={handleSaveNote} className="ctgm-surface border rounded p-6 space-y-3">
                 <h2 className="font-serif-editorial text-2xl font-semibold">
                   {editingNoteId ? 'Edit Study Note' : 'My Private Notes'}
@@ -321,7 +341,7 @@ export default function ProfileNotesPage() {
         )}
       </main>
 
-      <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
+      <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} redirectTo={redirectTo} />
       <SiteFooter />
     </div>
   );
