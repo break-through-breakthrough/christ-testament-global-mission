@@ -111,6 +111,117 @@ export async function PATCH(request: Request) {
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const body = await request.json();
+  const actionType = String(body.action || 'update');
+
+  // Bulk restoration: reactivate suspended/disabled accounts, restore deleted logins from audit_logs,
+  // and re-sync any registered accounts present in neon_auth.user.
+  if (actionType === 'restore_all_members') {
+    if (auth.profile.role !== 'super_administrator') {
+      return NextResponse.json(
+        { error: 'Only the Super Administrator may restore all registered member accounts.' },
+        { status: 403 }
+      );
+    }
+
+    const reactivatedRows = await dbQuery<{ id: string }>(
+      `update public.user_profiles
+       set is_active = true,
+           account_status = 'active',
+           updated_at = now()
+       where (is_active = false or account_status in ('suspended', 'disabled'))
+         and coalesce(account_status, 'active') <> 'deleted'
+         and email not like 'deleted+%@deleted.ctgm.local'
+       returning id`
+    );
+
+    const deletedLogs = await dbQuery<{
+      target_id: string | null;
+      details: { deletedOriginalEmail?: string; fullName?: string; previousRole?: string } | null;
+    }>(
+      `select distinct on (target_id) target_id, details
+       from public.audit_logs
+       where action = 'LOGIN_ACCOUNT_PERMANENTLY_DELETED'
+         and target_id is not null
+       order by target_id, created_at desc`
+    ).catch(() => []);
+
+    let restoredDeletedCount = 0;
+    for (const row of deletedLogs) {
+      const targetId = row.target_id;
+      const origEmail = row.details?.deletedOriginalEmail?.trim().toLowerCase();
+      if (!targetId || !origEmail) continue;
+      const conflict = await dbQueryOne<{ id: string }>(
+        `select id from public.user_profiles where lower(trim(email)) = $1 and id <> $2 limit 1`,
+        [origEmail, targetId]
+      );
+      if (conflict) continue;
+      const prevRole = row.details?.previousRole || 'viewer';
+      const restored = await dbQueryOne<{ id: string }>(
+        `update public.user_profiles
+         set email = $1,
+             is_active = true,
+             account_status = 'active',
+             role = $2,
+             updated_at = now()
+         where id = $3
+           and (account_status = 'deleted' or email like 'deleted+%@deleted.ctgm.local')
+         returning id`,
+        [origEmail, prevRole, targetId]
+      ).catch(() => null);
+      if (restored) restoredDeletedCount++;
+    }
+
+    let syncedFromNeonAuth = 0;
+    try {
+      const neonRows = await dbQuery<{
+        id: string;
+        email: string;
+        name: string | null;
+      }>(
+        `select id::text as id, lower(trim(email)) as email, name
+         from neon_auth."user"
+         where email is not null and btrim(email) <> ''`
+      );
+      for (const nr of neonRows) {
+        const existing = await dbQueryOne<{ id: string }>(
+          `select id from public.user_profiles where lower(trim(email)) = $1 limit 1`,
+          [nr.email]
+        );
+        if (!existing) {
+          const inserted = await dbQueryOne<{ id: string }>(
+            `insert into public.user_profiles (full_name, email, role, position_title, neon_auth_user_id, is_active, account_status)
+             values ($1, $2, 'viewer', 'Registered Member', $3, true, 'active')
+             on conflict do nothing
+             returning id`,
+            [nr.name || nr.email.split('@')[0], nr.email, nr.id]
+          ).catch(() => null);
+          if (inserted) syncedFromNeonAuth++;
+        }
+      }
+    } catch {
+      // neon_auth schema not accessible or not initialized in this database
+    }
+
+    await writeAuditLog({
+      actor: auth.profile,
+      action: 'ALL_MEMBERS_RESTORED',
+      targetTable: 'user_profiles',
+      details: {
+        reactivatedCount: reactivatedRows.length,
+        restoredDeletedCount,
+        syncedFromNeonAuth,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      reactivatedCount: reactivatedRows.length,
+      restoredDeletedCount,
+      syncedFromNeonAuth,
+      message: `Restoration complete: ${reactivatedRows.length} suspended/disabled reactivated, ${restoredDeletedCount} deleted profile(s) restored, ${syncedFromNeonAuth} Neon Auth account(s) synced.`,
+    });
+  }
+
   const userId = String(body.userId || '').trim();
   if (!userId) {
     return NextResponse.json({ error: 'userId is required.' }, { status: 400 });
@@ -157,7 +268,6 @@ export async function PATCH(request: Request) {
   }
 
   const actorUuid = getActorUuid(auth.profile);
-  const actionType = String(body.action || 'update');
 
   if (actionType === 'reset_login_access') {
     if (auth.profile.role !== 'super_administrator') {

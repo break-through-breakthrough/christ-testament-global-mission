@@ -234,6 +234,30 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
     }
   };
 
+  const [confirmRestoreAll, setConfirmRestoreAll] = useState(false);
+  const [restoringAll, setRestoringAll] = useState(false);
+
+  const handleRestoreAllMembers = async () => {
+    setRestoringAll(true);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore_all_members' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setConfirmRestoreAll(false);
+      if (res.ok) {
+        onSaved(data.message || 'All registered member accounts restored.');
+        await loadUsers();
+      } else {
+        onSaved(`Error: ${data.error || 'Could not restore all members.'}`);
+      }
+    } finally {
+      setRestoringAll(false);
+    }
+  };
+
   const isSuperAdmin = user?.role === 'super_administrator';
 
   return (
@@ -304,6 +328,15 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
               <option value="never_logged_in">Never Logged In</option>
               <option value="temporary">Timed Assignments Active</option>
             </select>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setConfirmRestoreAll(true)}
+                className="px-3 py-1.5 rounded ctgm-btn-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Restore All Members
+              </button>
+            )}
           </div>
         </div>
 
@@ -449,6 +482,35 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
           </table>
         </div>
       </div>
+
+      {/* Restore All Members Confirmation Modal */}
+      {confirmRestoreAll && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <div className="ctgm-surface border rounded-lg max-w-md w-full p-6 space-y-4">
+            <h4 className="font-serif-editorial text-xl font-semibold">Restore All Registered Members?</h4>
+            <p className="text-xs leading-relaxed ctgm-muted">
+              This will reactivate all suspended or disabled accounts, restore any soft-deleted profiles from the audit log back to their original emails, and sync any missing accounts from Neon Auth.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmRestoreAll(false)}
+                className="px-4 py-2 rounded border ctgm-surface text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={restoringAll}
+                onClick={handleRestoreAllMembers}
+                className="px-4 py-2 rounded ctgm-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {restoringAll ? 'Restoring...' : 'Restore All Now'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Login Account Confirmation Modal */}
       {deleteConfirmUser && (
