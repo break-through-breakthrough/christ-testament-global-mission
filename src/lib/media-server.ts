@@ -1,7 +1,8 @@
 import { dbQuery, dbQueryOne, isDatabaseConfigured } from './db';
 import { getSessionUserProfile } from './auth-server';
 import { isLeadershipRole } from './permissions';
-import type { MediaAlbumItem, MediaGalleryItem, MediaVisibilityStatus, UserProfile } from './types';
+import { isUuidLike } from './slugs';
+import type { MediaAlbumItem, MediaGalleryItem, MediaVisibilityStatus, SermonItem, UserProfile } from './types';
 
 export interface MediaAccessResolution {
   status: 'ok' | 'auth_required' | 'forbidden' | 'not_found';
@@ -11,6 +12,7 @@ export interface MediaAccessResolution {
   canShare: boolean;
   canDownload: boolean;
   item: MediaGalleryItem | null;
+  redirectToSlug?: string | null;
 }
 
 export interface AlbumAccessResolution {
@@ -22,6 +24,16 @@ export interface AlbumAccessResolution {
   canDownload: boolean;
   album: MediaAlbumItem | null;
   photos: MediaGalleryItem[];
+  redirectToSlug?: string | null;
+}
+
+export interface SermonAccessResolution {
+  status: 'ok' | 'auth_required' | 'forbidden' | 'not_found';
+  user: UserProfile | null;
+  visibility: MediaVisibilityStatus;
+  canView: boolean;
+  sermon: SermonItem | null;
+  redirectToSlug?: string | null;
 }
 
 export function resolveVisibilityMode(
@@ -39,9 +51,13 @@ export function resolveVisibilityMode(
   return isPublished ? 'published' : 'unpublished';
 }
 
-export async function getMediaItemWithAccess(id: string): Promise<MediaAccessResolution> {
+export async function getMediaItemWithAccess(
+  identifier: string,
+  expectedType?: 'video' | 'image'
+): Promise<MediaAccessResolution> {
   const user = await getSessionUserProfile();
-  if (!isDatabaseConfigured() || !id) {
+  const cleanId = decodeURIComponent(String(identifier || '').trim());
+  if (!isDatabaseConfigured() || !cleanId) {
     return {
       status: 'not_found',
       user,
@@ -54,17 +70,58 @@ export async function getMediaItemWithAccess(id: string): Promise<MediaAccessRes
   }
 
   let row: (MediaGalleryItem & { album_visibility?: string | null; album_published?: boolean | null }) | null = null;
+  let redirectToSlug: string | null = null;
+
   try {
-    row = await dbQueryOne<
-      MediaGalleryItem & { album_visibility?: string | null; album_published?: boolean | null } & Record<string, unknown>
-    >(
-      `select mg.*, ma.visibility as album_visibility, ma.is_published as album_published
-       from public.media_gallery mg
-       left join public.media_albums ma on ma.id = mg.album_id
-       where mg.id = $1
-       limit 1`,
-      [id]
-    );
+    if (isUuidLike(cleanId)) {
+      row = await dbQueryOne<
+        MediaGalleryItem & { album_visibility?: string | null; album_published?: boolean | null } & Record<string, unknown>
+      >(
+        `select mg.*, ma.visibility as album_visibility, ma.is_published as album_published
+         from public.media_gallery mg
+         left join public.media_albums ma on ma.id = mg.album_id
+         where mg.id = $1
+         limit 1`,
+        [cleanId]
+      );
+    } else {
+      row = await dbQueryOne<
+        MediaGalleryItem & { album_visibility?: string | null; album_published?: boolean | null } & Record<string, unknown>
+      >(
+        `select mg.*, ma.visibility as album_visibility, ma.is_published as album_published
+         from public.media_gallery mg
+         left join public.media_albums ma on ma.id = mg.album_id
+         where lower(mg.custom_slug) = lower($1)
+         limit 1`,
+        [cleanId]
+      );
+
+      if (!row) {
+        const entityKind = expectedType === 'image' ? 'photo' : 'video';
+        const hist = await dbQueryOne<{ entity_id: string }>(
+          `select entity_id from public.media_slug_history
+           where entity_type = $1 and lower(old_slug) = lower($2)
+           order by created_at desc
+           limit 1`,
+          [entityKind, cleanId]
+        );
+        if (hist?.entity_id) {
+          row = await dbQueryOne<
+            MediaGalleryItem & { album_visibility?: string | null; album_published?: boolean | null } & Record<string, unknown>
+          >(
+            `select mg.*, ma.visibility as album_visibility, ma.is_published as album_published
+             from public.media_gallery mg
+             left join public.media_albums ma on ma.id = mg.album_id
+             where mg.id = $1
+             limit 1`,
+            [hist.entity_id]
+          );
+          if (row) {
+            redirectToSlug = row.custom_slug || row.id;
+          }
+        }
+      }
+    }
   } catch {
     return {
       status: 'not_found',
@@ -93,7 +150,6 @@ export async function getMediaItemWithAccess(id: string): Promise<MediaAccessRes
   const itemVis = resolveVisibilityMode(row.visibility, row.is_published);
   const albumVis = row.album_id ? resolveVisibilityMode(row.album_visibility, row.album_published) : 'published';
 
-  // Effective restriction takes the stricter of item visibility and parent album visibility
   const effectiveVis: MediaVisibilityStatus =
     itemVis === 'unpublished' || albumVis === 'unpublished'
       ? 'unpublished'
@@ -113,13 +169,8 @@ export async function getMediaItemWithAccess(id: string): Promise<MediaAccessRes
     canView = true;
     status = 'ok';
   } else if (effectiveVis === 'members_only') {
-    if (user) {
-      canView = true;
-      status = 'ok';
-    } else {
-      canView = false;
-      status = 'auth_required';
-    }
+    canView = Boolean(user);
+    status = canView ? 'ok' : 'auth_required';
   } else {
     canView = false;
     status = user ? 'forbidden' : 'auth_required';
@@ -129,14 +180,10 @@ export async function getMediaItemWithAccess(id: string): Promise<MediaAccessRes
   const canDownload = canView && (isLeader || row.allow_download !== false);
 
   if (!canView) {
-    // Strip sensitive media URLs and private descriptions whenever the viewer lacks access
     const safeStub: MediaGalleryItem = {
       id: row.id,
       album_id: row.album_id || null,
-      title:
-        effectiveVis === 'members_only'
-          ? 'Members-Only Ministry Media'
-          : 'Restricted Ministry Media',
+      title: effectiveVis === 'members_only' ? 'Members-Only Ministry Media' : 'Restricted Ministry Media',
       category: row.category,
       media_type: row.media_type,
       media_url: '',
@@ -144,6 +191,7 @@ export async function getMediaItemWithAccess(id: string): Promise<MediaAccessRes
       caption: null,
       media_date: row.media_date,
       is_published: row.is_published,
+      custom_slug: row.custom_slug || null,
       visibility: effectiveVis,
       allow_share: canShare,
       allow_download: false,
@@ -156,6 +204,7 @@ export async function getMediaItemWithAccess(id: string): Promise<MediaAccessRes
       canShare,
       canDownload: false,
       item: safeStub,
+      redirectToSlug,
     };
   }
 
@@ -167,12 +216,14 @@ export async function getMediaItemWithAccess(id: string): Promise<MediaAccessRes
     canShare,
     canDownload,
     item: row,
+    redirectToSlug,
   };
 }
 
-export async function getAlbumWithAccess(albumId: string): Promise<AlbumAccessResolution> {
+export async function getAlbumWithAccess(identifier: string): Promise<AlbumAccessResolution> {
   const user = await getSessionUserProfile();
-  if (!isDatabaseConfigured() || !albumId) {
+  const cleanId = decodeURIComponent(String(identifier || '').trim());
+  if (!isDatabaseConfigured() || !cleanId) {
     return {
       status: 'not_found',
       user,
@@ -186,11 +237,38 @@ export async function getAlbumWithAccess(albumId: string): Promise<AlbumAccessRe
   }
 
   let album: (MediaAlbumItem & Record<string, unknown>) | null = null;
+  let redirectToSlug: string | null = null;
+
   try {
-    album = await dbQueryOne<MediaAlbumItem & Record<string, unknown>>(
-      `select * from public.media_albums where id = $1 limit 1`,
-      [albumId]
-    );
+    if (isUuidLike(cleanId)) {
+      album = await dbQueryOne<MediaAlbumItem & Record<string, unknown>>(
+        `select * from public.media_albums where id = $1 limit 1`,
+        [cleanId]
+      );
+    } else {
+      album = await dbQueryOne<MediaAlbumItem & Record<string, unknown>>(
+        `select * from public.media_albums where lower(custom_slug) = lower($1) limit 1`,
+        [cleanId]
+      );
+      if (!album) {
+        const hist = await dbQueryOne<{ entity_id: string }>(
+          `select entity_id from public.media_slug_history
+           where entity_type = 'album' and lower(old_slug) = lower($1)
+           order by created_at desc
+           limit 1`,
+          [cleanId]
+        );
+        if (hist?.entity_id) {
+          album = await dbQueryOne<MediaAlbumItem & Record<string, unknown>>(
+            `select * from public.media_albums where id = $1 limit 1`,
+            [hist.entity_id]
+          );
+          if (album) {
+            redirectToSlug = album.custom_slug || album.id;
+          }
+        }
+      }
+    }
   } catch {
     return {
       status: 'not_found',
@@ -240,7 +318,6 @@ export async function getAlbumWithAccess(albumId: string): Promise<AlbumAccessRe
   const canDownload = canView && (isLeader || album.allow_download !== false);
 
   if (!canView) {
-    // Do NOT expose restricted album cover/photos or descriptions when unauthorized
     const safeStub: MediaAlbumItem = {
       id: album.id,
       title: visibility === 'members_only' ? 'Members-Only Group Photos Album' : 'Restricted Group Album',
@@ -250,6 +327,7 @@ export async function getAlbumWithAccess(albumId: string): Promise<AlbumAccessRe
       category: album.category,
       cover_url: null,
       is_published: album.is_published,
+      custom_slug: album.custom_slug || null,
       visibility,
       allow_share: canShare,
       allow_download: false,
@@ -263,12 +341,13 @@ export async function getAlbumWithAccess(albumId: string): Promise<AlbumAccessRe
       canDownload: false,
       album: safeStub,
       photos: [],
+      redirectToSlug,
     };
   }
 
   const rawPhotos = await dbQuery<MediaGalleryItem & Record<string, unknown>>(
     `select * from public.media_gallery where album_id = $1 order by media_date desc, created_at desc`,
-    [albumId]
+    [album.id]
   );
 
   const visiblePhotos = isLeader
@@ -289,5 +368,72 @@ export async function getAlbumWithAccess(albumId: string): Promise<AlbumAccessRe
     canDownload,
     album,
     photos: visiblePhotos,
+    redirectToSlug,
+  };
+}
+
+export async function getSermonWithAccess(identifier: string): Promise<SermonAccessResolution> {
+  const user = await getSessionUserProfile();
+  const cleanId = decodeURIComponent(String(identifier || '').trim());
+  if (!isDatabaseConfigured() || !cleanId) {
+    return { status: 'not_found', user, visibility: 'unpublished', canView: false, sermon: null };
+  }
+
+  let sermon: (SermonItem & Record<string, unknown>) | null = null;
+  let redirectToSlug: string | null = null;
+
+  try {
+    if (isUuidLike(cleanId)) {
+      sermon = await dbQueryOne<SermonItem & Record<string, unknown>>(
+        `select * from public.sermons where id = $1 limit 1`,
+        [cleanId]
+      );
+    } else {
+      sermon = await dbQueryOne<SermonItem & Record<string, unknown>>(
+        `select * from public.sermons where lower(custom_slug) = lower($1) limit 1`,
+        [cleanId]
+      );
+      if (!sermon) {
+        const hist = await dbQueryOne<{ entity_id: string }>(
+          `select entity_id from public.media_slug_history
+           where entity_type = 'sermon' and lower(old_slug) = lower($1)
+           order by created_at desc
+           limit 1`,
+          [cleanId]
+        );
+        if (hist?.entity_id) {
+          sermon = await dbQueryOne<SermonItem & Record<string, unknown>>(
+            `select * from public.sermons where id = $1 limit 1`,
+            [hist.entity_id]
+          );
+          if (sermon) {
+            redirectToSlug = sermon.custom_slug || sermon.id;
+          }
+        }
+      }
+    }
+  } catch {
+    return { status: 'not_found', user, visibility: 'unpublished', canView: false, sermon: null };
+  }
+
+  if (!sermon) {
+    return { status: 'not_found', user, visibility: 'unpublished', canView: false, sermon: null };
+  }
+
+  const isLeader = isLeadershipRole(user?.role);
+  const visibility = resolveVisibilityMode(sermon.visibility, true);
+  if (isLeader || visibility === 'published') {
+    return { status: 'ok', user, visibility, canView: true, sermon, redirectToSlug };
+  }
+  if (visibility === 'members_only' && user) {
+    return { status: 'ok', user, visibility, canView: true, sermon, redirectToSlug };
+  }
+  return {
+    status: user ? 'forbidden' : 'auth_required',
+    user,
+    visibility,
+    canView: false,
+    sermon: null,
+    redirectToSlug,
   };
 }

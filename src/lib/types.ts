@@ -288,6 +288,7 @@ export interface SermonItem {
   audio_url?: string | null;
   sermon_notes?: string | null;
   category: string;
+  custom_slug?: string | null;
   visibility?: ItemVisibilityStatus;
 }
 
@@ -296,6 +297,7 @@ export interface MediaAlbumItem {
   title: string;
   description?: string | null;
   event_name?: string | null;
+  custom_slug?: string | null;
   album_date: string;
   category: string;
   cover_url?: string | null;
@@ -328,6 +330,7 @@ export interface MediaGalleryItem {
   caption?: string | null;
   media_date: string;
   is_published: boolean;
+  custom_slug?: string | null;
   allow_share?: boolean;
   allow_download?: boolean;
   visibility?: MediaVisibilityStatus;

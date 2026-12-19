@@ -373,6 +373,43 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.media_gallery add column if not exists format text`,
   `alter table public.media_gallery add column if not exists video_variants jsonb not null default '{}'::jsonb`,
   `alter table public.media_gallery add column if not exists allow_share boolean not null default true`,
+  `alter table public.media_gallery add column if not exists custom_slug text`,
+  `alter table public.media_albums add column if not exists custom_slug text`,
+  `alter table public.sermons add column if not exists custom_slug text`,
+  `alter table public.sermons add column if not exists visibility text not null default 'published'`,
+  `create unique index if not exists idx_media_gallery_custom_slug on public.media_gallery (lower(custom_slug)) where custom_slug is not null and btrim(custom_slug) <> ''`,
+  `create unique index if not exists idx_media_albums_custom_slug on public.media_albums (lower(custom_slug)) where custom_slug is not null and btrim(custom_slug) <> ''`,
+  `create unique index if not exists idx_sermons_custom_slug on public.sermons (lower(custom_slug)) where custom_slug is not null and btrim(custom_slug) <> ''`,
+  `create table if not exists public.media_slug_history (
+    id uuid primary key default gen_random_uuid(),
+    entity_type text not null check (entity_type in ('video', 'photo', 'album', 'sermon')),
+    entity_id uuid not null,
+    old_slug text not null,
+    created_at timestamptz not null default now()
+  )`,
+  `create index if not exists idx_media_slug_history_lookup on public.media_slug_history (entity_type, lower(old_slug))`,
+  `alter table public.user_profiles add column if not exists session_version integer not null default 1`,
+  `alter table public.user_profiles add column if not exists auth_provider text not null default 'email'`,
+  `alter table public.user_profiles add column if not exists email_verified boolean not null default false`,
+  `create table if not exists public.password_reset_tokens (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references public.user_profiles(id) on delete cascade,
+    token_hash text not null unique,
+    expires_at timestamptz not null,
+    used_at timestamptz,
+    requested_ip text,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists public.connected_accounts (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references public.user_profiles(id) on delete cascade,
+    provider text not null check (provider in ('google', 'facebook', 'apple', 'microsoft', 'email')),
+    provider_account_id text not null,
+    provider_email text,
+    provider_email_verified boolean not null default false,
+    linked_at timestamptz not null default now(),
+    unique (provider, provider_account_id)
+  )`,
   `create table if not exists public.leadership_minutes (
     id uuid primary key default gen_random_uuid(),
     meeting_title text not null,
@@ -525,6 +562,11 @@ export async function ensureDbSchema(): Promise<void> {
           exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'is_published')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'allow_download')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'allow_share')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'custom_slug')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'session_version')
+          and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'media_slug_history')
+          and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'password_reset_tokens')
+          and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'connected_accounts')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'video_variants')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'is_published')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_albums' and column_name = 'visibility')

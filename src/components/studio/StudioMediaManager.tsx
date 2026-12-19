@@ -20,6 +20,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
+import { CustomShareLinkEditor } from './CustomShareLinkEditor';
 import {
   buildVideoVariantsForMetadata,
   getCloudinaryVideoThumbnailUrl,
@@ -667,6 +668,26 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
             </div>
           </div>
 
+          <CustomShareLinkEditor
+            entityType={editingItem.media_type === 'video' ? 'video' : 'photo'}
+            entityId={editingItem.id}
+            title={editingItem.title}
+            description={editingItem.caption}
+            thumbnailUrl={
+              editingItem.media_type === 'video'
+                ? optimizeCloudinaryUrl(editingItem.thumbnail_url, { width: 640 }) ||
+                  getCloudinaryVideoThumbnailUrl(editingItem.media_url, 640)
+                : optimizeCloudinaryUrl(editingItem.media_url, { width: 640 })
+            }
+            visibility={editingItem.visibility || (editingItem.is_published ? 'published' : 'unpublished')}
+            initialSlug={editingItem.custom_slug}
+            onUpdated={async (newSlug, msg) => {
+              setEditingItem((prev) => (prev ? { ...prev, custom_slug: newSlug } : null));
+              await refresh();
+              onSaved(msg);
+            }}
+          />
+
           <div className="flex flex-wrap items-center gap-2">
             {editingItem.media_type === 'image' ? (
               <label className="px-3 py-1.5 rounded border ctgm-surface font-semibold inline-flex items-center gap-1.5 cursor-pointer">
@@ -1055,14 +1076,14 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                             {alb.allow_share !== false && (
                               <button
                                 type="button"
-                                onClick={() => copySharePath(`/media/album/${alb.id}`, alb.title)}
+                                onClick={() => copySharePath(`/media/album/${alb.custom_slug || alb.id}`, alb.title)}
                                 className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Share2 className="w-3 h-3" /> Copy Link
                               </button>
                             )}
                             <a
-                              href={`/media/album/${alb.id}`}
+                              href={`/media/album/${alb.custom_slug || alb.id}`}
                               target="_blank"
                               rel="noreferrer"
                               className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1"
@@ -1268,6 +1289,24 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                     )}
                   </div>
                 </div>
+
+                <CustomShareLinkEditor
+                  entityType="album"
+                  entityId={editingAlbum.id}
+                  title={editingAlbum.title}
+                  description={editingAlbum.description}
+                  thumbnailUrl={optimizeCloudinaryUrl(
+                    editingAlbum.cover_url || imageItems.find((p) => p.album_id === editingAlbum.id)?.media_url,
+                    { width: 640 }
+                  )}
+                  visibility={editingAlbum.visibility || (editingAlbum.is_published ? 'published' : 'unpublished')}
+                  initialSlug={editingAlbum.custom_slug}
+                  onUpdated={async (newSlug, msg) => {
+                    setEditingAlbum((prev) => (prev ? { ...prev, custom_slug: newSlug } : null));
+                    await refresh();
+                    onSaved(msg);
+                  }}
+                />
 
                 <div className="flex gap-2">
                   <button type="submit" disabled={uploadingCover} className="px-4 py-1.5 rounded ctgm-btn-primary font-semibold cursor-pointer">
@@ -1751,7 +1790,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       <div className="text-[11px] text-emerald-800 font-medium">{vid.compression_summary}</div>
                     )}
                     <div className="text-[11px] ctgm-muted font-mono-data">
-                      Permalink: /media/video/{vid.id} · Share:{' '}
+                      Permalink: /media/video/{vid.custom_slug || vid.id} · Share:{' '}
                       <strong>{vid.allow_share !== false ? 'Allowed' : 'Disabled'}</strong> · Download:{' '}
                       <strong>{dlAllowed ? 'Allowed' : 'Disabled'}</strong>
                     </div>
@@ -1767,7 +1806,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                       {vid.allow_share !== false && (
                         <button
                           type="button"
-                          onClick={() => copySharePath(`/media/video/${vid.id}`, vid.title)}
+                          onClick={() => copySharePath(`/media/video/${vid.custom_slug || vid.id}`, vid.title)}
                           className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Copy className="w-3 h-3" /> Copy Share Link
@@ -1792,7 +1831,7 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
                         </button>
                       )}
                       <a
-                        href={`/media/video/${vid.id}`}
+                        href={`/media/video/${vid.custom_slug || vid.id}`}
                         target="_blank"
                         rel="noreferrer"
                         className="px-2.5 py-1 rounded border ctgm-surface font-semibold inline-flex items-center gap-1"

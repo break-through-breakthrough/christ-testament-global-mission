@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { X } from 'lucide-react';
+import Link from 'next/link';
+import { Eye, EyeOff, X } from 'lucide-react';
 import { usePortal } from './PortalContext';
 import { MinistryLogo } from './MinistryLogo';
 import { ROLE_LABELS } from '@/lib/permissions';
@@ -33,6 +34,8 @@ export function AuthDialog({
   const [leadershipCode, setLeadershipCode] = useState('');
   const [quickPin, setQuickPin] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [socialProviders, setSocialProviders] = useState<Array<{ id: string; label: string }>>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -42,6 +45,12 @@ export function AuthDialog({
       setPortalGroup('members');
       setError('');
       setNotice('');
+      fetch('/api/auth/providers', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (Array.isArray(d?.socialProviders)) setSocialProviders(d.socialProviders);
+        })
+        .catch(() => {});
     }
   }, [open, defaultMode]);
 
@@ -277,6 +286,23 @@ export function AuthDialog({
                 </button>
               </div>
 
+              {portalGroup === 'members' && mode !== 'recovery' && socialProviders.length > 0 && (
+                <div className="space-y-2 pb-1">
+                  {socialProviders.map((prov) => (
+                    <a
+                      key={prov.id}
+                      href={`/api/auth/oauth/${prov.id}?redirect=${encodeURIComponent(redirectTo || '/profile')}`}
+                      className="w-full py-2.5 px-3 rounded border ctgm-surface text-xs font-semibold flex items-center justify-center gap-2 hover:opacity-90"
+                    >
+                      {prov.label}
+                    </a>
+                  ))}
+                  <div className="text-center text-[10px] uppercase tracking-wider ctgm-muted pt-1">
+                    Or continue with Email &amp; Password
+                  </div>
+                </div>
+              )}
+
               <form onSubmit={handleSubmit} className="space-y-3.5">
                 {portalGroup === 'members' && mode === 'register' && (
                   <div className="p-2.5 rounded border text-xs ctgm-surface-alt" style={{ borderColor: 'var(--ctgm-border)' }}>
@@ -308,16 +334,38 @@ export function AuthDialog({
                 </div>
 
                 {mode !== 'recovery' && (
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Password</label>
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full px-3 py-2 rounded border ctgm-surface text-sm"
-                    />
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium">Password</label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full px-3 py-2 pr-10 rounded border ctgm-surface text-sm"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute right-2.5 top-2.5 ctgm-muted cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    {mode === 'signin' && (
+                      <div className="flex justify-end">
+                        <Link
+                          href="/forgot-password"
+                          onClick={onClose}
+                          className="text-xs font-medium underline"
+                          style={{ color: 'var(--ctgm-accent)' }}
+                        >
+                          Forgot Password?
+                        </Link>
+                      </div>
+                    )}
                   </div>
                 )}
 
