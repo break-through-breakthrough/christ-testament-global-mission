@@ -110,7 +110,7 @@ export function SiteHeader() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-xs font-medium"
                 >
                   <UserIcon className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline max-w-[120px] truncate">{user.full_name}</span>
+                  <span className="hidden sm:inline max-w-[120px] truncate">My Account</span>
                 </Link>
                 <button
                   type="button"
@@ -125,10 +125,10 @@ export function SiteHeader() {
               <button
                 type="button"
                 onClick={() => setAuthOpen(true)}
-                className="px-3.5 py-1.5 rounded text-xs font-semibold cursor-pointer transition"
+                className="px-3.5 py-1.5 rounded text-xs font-semibold cursor-pointer transition whitespace-nowrap"
                 style={{ backgroundColor: 'var(--ctgm-accent)', color: '#ffffff' }}
               >
-                Sign In
+                Register / Sign In
               </button>
             )}
 

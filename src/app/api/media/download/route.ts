@@ -24,6 +24,12 @@ export async function GET(request: Request) {
     | null;
 
   const profile = await getSessionUserProfile();
+  if (!profile) {
+    return NextResponse.json(
+      { error: 'Sign in to download.' },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
   const isLeader = canAccessStudio(profile);
 
   // Entire Group Photo Album ZIP download

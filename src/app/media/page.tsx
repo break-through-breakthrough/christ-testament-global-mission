@@ -20,6 +20,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { ShareSheet } from '@/components/ShareSheet';
+import { ProtectedDownloadLink } from '@/components/ProtectedDownloadLink';
 import { usePortal } from '@/components/PortalContext';
 import {
   buildVideoVariantsForMetadata,
@@ -122,16 +123,15 @@ export default function MediaPage() {
       );
     }
     return (
-      <a
+      <ProtectedDownloadLink
         href={`/api/media/download?id=${encodeURIComponent(item.id)}`}
-        download
-        onClick={(e) => e.stopPropagation()}
+        stopPropagation
         className={`inline-flex items-center gap-1.5 rounded font-semibold transition cursor-pointer ${
           compact ? 'px-2.5 py-1 text-[11px] ctgm-btn-primary' : 'px-3.5 py-2 text-xs ctgm-btn-accent'
         }`}
       >
         <Download className="w-3.5 h-3.5" /> Download Photo
-      </a>
+      </ProtectedDownloadLink>
     );
   };
 
@@ -321,13 +321,12 @@ export default function MediaPage() {
                                   </button>
                                 )}
                                 {alb.allow_download !== false && albPhotos.length > 0 && (
-                                  <a
+                                  <ProtectedDownloadLink
                                     href={`/api/media/download?albumId=${encodeURIComponent(alb.id)}`}
-                                    download
                                     className="px-2.5 py-1 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1"
                                   >
                                     <Download className="w-3 h-3" /> ZIP
-                                  </a>
+                                  </ProtectedDownloadLink>
                                 )}
                               </div>
                             </div>
@@ -435,13 +434,12 @@ export default function MediaPage() {
                       </button>
                     )}
                     {activeAlbum.allow_download !== false && photos.length > 0 && (
-                      <a
+                      <ProtectedDownloadLink
                         href={`/api/media/download?albumId=${encodeURIComponent(activeAlbum.id)}`}
-                        download
                         className="px-3.5 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
                       >
                         <Download className="w-3.5 h-3.5" /> Download Album (.zip)
-                      </a>
+                      </ProtectedDownloadLink>
                     )}
                   </div>
                 </div>
@@ -620,13 +618,12 @@ export default function MediaPage() {
                                 <Lock className="w-3.5 h-3.5" /> Viewing Only
                               </span>
                             ) : (
-                              <a
+                              <ProtectedDownloadLink
                                 href={`/api/media/download?id=${encodeURIComponent(v.id)}&quality=${activeQuality}`}
-                                download
                                 className="px-3.5 py-1.5 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
                               >
                                 <Download className="w-3.5 h-3.5" /> Download ({activeQuality})
-                              </a>
+                              </ProtectedDownloadLink>
                             )
                           ) : (
                             <a

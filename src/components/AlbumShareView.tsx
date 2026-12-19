@@ -18,6 +18,7 @@ import { SiteHeader } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 import { Breadcrumbs } from './Breadcrumbs';
 import { ShareSheet } from './ShareSheet';
+import { ProtectedDownloadLink } from './ProtectedDownloadLink';
 import { AuthDialog } from './AuthDialog';
 import { usePortal } from './PortalContext';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
@@ -149,13 +150,12 @@ export function AlbumShareView({
                     </button>
                   )}
                   {canDownload && photos.length > 0 ? (
-                    <a
+                    <ProtectedDownloadLink
                       href={`/api/media/download?albumId=${encodeURIComponent(album.id)}`}
-                      download
                       className="px-4 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" /> Download Album (.zip)
-                    </a>
+                    </ProtectedDownloadLink>
                   ) : (
                     <span className="px-3 py-2 rounded border ctgm-surface-alt text-[11px] ctgm-muted inline-flex items-center gap-1">
                       <Lock className="w-3 h-3" /> Viewing Only
@@ -190,14 +190,13 @@ export function AlbumShareView({
                     >
                       <span className="text-[11px] ctgm-muted">Tap to enlarge</span>
                       {canDownloadPhoto(p) ? (
-                        <a
+                        <ProtectedDownloadLink
                           href={`/api/media/download?id=${encodeURIComponent(p.id)}`}
-                          download
-                          onClick={(e) => e.stopPropagation()}
+                          stopPropagation
                           className="px-2.5 py-1 rounded ctgm-btn-primary text-[11px] font-semibold inline-flex items-center gap-1"
                         >
                           <Download className="w-3 h-3" /> Download
-                        </a>
+                        </ProtectedDownloadLink>
                       ) : (
                         <span className="text-[11px] ctgm-muted inline-flex items-center gap-1">
                           <Lock className="w-3 h-3" /> Viewing Only
@@ -254,13 +253,12 @@ export function AlbumShareView({
               {photos[lightboxIdx].caption ? ` — ${photos[lightboxIdx].caption}` : ''}
             </div>
             {canDownloadPhoto(photos[lightboxIdx]) && (
-              <a
+              <ProtectedDownloadLink
                 href={`/api/media/download?id=${encodeURIComponent(photos[lightboxIdx].id)}`}
-                download
                 className="px-4 py-2 rounded ctgm-btn-accent text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" /> Download High-Quality Photo
-              </a>
+              </ProtectedDownloadLink>
             )}
           </div>
           {photos.length > 1 && (

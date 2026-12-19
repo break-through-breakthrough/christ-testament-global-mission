@@ -7,6 +7,7 @@ import { SiteFooter } from './SiteFooter';
 import { Breadcrumbs } from './Breadcrumbs';
 import { AuthDialog } from './AuthDialog';
 import { ShareSheet } from './ShareSheet';
+import { ProtectedDownloadLink } from './ProtectedDownloadLink';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { buildMediaShareUrl } from '@/lib/site-config';
 import type { MediaGalleryItem, MediaVisibilityStatus } from '@/lib/types';
@@ -112,13 +113,12 @@ export function PhotoShareLanding({
                     </button>
                   )}
                   {canDownload ? (
-                    <a
+                    <ProtectedDownloadLink
                       href={`/api/media/download?id=${encodeURIComponent(item.id)}`}
-                      download
                       className="px-4 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" /> Download Photo
-                    </a>
+                    </ProtectedDownloadLink>
                   ) : (
                     <span className="px-3 py-2 rounded border ctgm-surface-alt ctgm-muted inline-flex items-center gap-1">
                       <Lock className="w-3 h-3" /> Viewing Only

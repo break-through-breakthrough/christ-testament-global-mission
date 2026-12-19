@@ -17,6 +17,7 @@ import { SiteHeader } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 import { Breadcrumbs } from './Breadcrumbs';
 import { ShareSheet } from './ShareSheet';
+import { ProtectedDownloadLink } from './ProtectedDownloadLink';
 import { AuthDialog } from './AuthDialog';
 import { usePortal } from './PortalContext';
 import {
@@ -252,13 +253,12 @@ export function VideoShareLanding({
 
                     {isDirectVideo ? (
                       canDownload ? (
-                        <a
+                        <ProtectedDownloadLink
                           href={`/api/media/download?id=${encodeURIComponent(item.id)}&quality=${selectedQuality}`}
-                          download
                           className="px-4 py-2 rounded ctgm-btn-accent font-semibold inline-flex items-center gap-1.5"
                         >
                           <Download className="w-3.5 h-3.5" /> Download Video ({selectedQuality})
-                        </a>
+                        </ProtectedDownloadLink>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[11px] ctgm-muted">
                           <Lock className="w-3 h-3" /> Viewing Only (Download Disabled)
