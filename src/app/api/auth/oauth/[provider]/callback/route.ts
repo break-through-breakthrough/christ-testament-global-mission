@@ -53,6 +53,54 @@ async function exchangeOAuthCode(
     };
   }
 
+  if (provider === 'github') {
+    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        client_id: creds.clientId,
+        client_secret: creds.clientSecret,
+        code,
+        redirect_uri: redirectUri,
+      }),
+    });
+    if (!tokenRes.ok) return null;
+    const tokenData = await tokenRes.json();
+    const accessToken = tokenData?.access_token;
+    if (!accessToken) return null;
+
+    const userRes = await fetch('https://api.github.com/user', {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/vnd.github+json' },
+    });
+    if (!userRes.ok) return null;
+    const ghUser = await userRes.json();
+
+    let primaryEmail: string | null = ghUser.email ? String(ghUser.email).toLowerCase() : null;
+    let emailVerified = false;
+    const emailsRes = await fetch('https://api.github.com/user/emails', {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/vnd.github+json' },
+    });
+    if (emailsRes.ok) {
+      const emails = (await emailsRes.json()) as Array<{ email: string; primary?: boolean; verified?: boolean }>;
+      const chosen = emails.find((e) => e.primary && e.verified) || emails.find((e) => e.verified) || emails[0];
+      if (chosen?.email) {
+        primaryEmail = chosen.email.toLowerCase();
+        emailVerified = Boolean(chosen.verified);
+      }
+    }
+
+    return {
+      providerAccountId: String(ghUser.id || ''),
+      email: primaryEmail,
+      emailVerified,
+      name: String(ghUser.name || ghUser.login || 'CTGM Member'),
+      avatarUrl: ghUser.avatar_url ? String(ghUser.avatar_url) : null,
+    };
+  }
+
   if (provider === 'facebook') {
     const tokenUrl = new URL('https://graph.facebook.com/v20.0/oauth/access_token');
     tokenUrl.searchParams.set('client_id', creds.clientId);

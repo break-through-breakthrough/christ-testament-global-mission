@@ -26,11 +26,12 @@ export async function GET() {
        and role_temp_expires_at <= now()`
   );
 
-  const [users, rolePermissions, auditLogs, recentLogins] = await Promise.all([
+  const [users, connectedAccounts, rolePermissions, auditLogs, recentLogins] = await Promise.all([
     dbQuery<{
       id: string;
       full_name: string;
       email: string;
+      phone_number?: string | null;
       avatar_url: string | null;
       role: RoleName;
       department: string | null;
@@ -38,6 +39,8 @@ export async function GET() {
       custom_permissions: string[];
       notifications_enabled: boolean;
       is_active: boolean;
+      account_status?: string;
+      auth_provider?: string;
       last_login_at: string | null;
       login_count: number;
       previous_role: RoleName | null;
@@ -46,14 +49,19 @@ export async function GET() {
       role_temp_expires_at: string | null;
       created_at: string;
     }>(
-      `select id, full_name, email, avatar_url, role, department, position_title,
+      `select id, full_name, email, phone_number, avatar_url, role, department, position_title,
               custom_permissions, notifications_enabled, is_active,
+              coalesce(account_status, case when is_active then 'active' else 'disabled' end) as account_status,
+              coalesce(auth_provider, 'email') as auth_provider,
               last_login_at, coalesce(login_count, 0) as login_count,
               previous_role, previous_custom_permissions, role_temp_start_at, role_temp_expires_at,
               created_at
        from public.user_profiles
        order by created_at desc`
     ),
+    dbQuery<{ user_id: string; provider: string }>(
+      `select user_id, provider from public.connected_accounts`
+    ).catch(() => []),
     dbQuery(`select * from public.role_permissions`),
     dbQuery(`select * from public.audit_logs order by created_at desc limit 60`),
     dbQuery(
@@ -65,13 +73,24 @@ export async function GET() {
     ),
   ]);
 
-  const totalMembers = users.length;
-  const loggedInMembers = users.filter((u) => Boolean(u.last_login_at)).length;
+  const providersByUser = new Map<string, string[]>();
+  for (const row of connectedAccounts) {
+    const arr = providersByUser.get(row.user_id) || [];
+    if (!arr.includes(row.provider)) arr.push(row.provider);
+    providersByUser.set(row.user_id, arr);
+  }
+  const enrichedUsers = users.map((u) => ({
+    ...u,
+    connected_providers: providersByUser.get(u.id) || [u.auth_provider || 'email'],
+  }));
+
+  const totalMembers = enrichedUsers.length;
+  const loggedInMembers = enrichedUsers.filter((u) => Boolean(u.last_login_at)).length;
   const neverLoggedInMembers = totalMembers - loggedInMembers;
-  const temporaryRoleCount = users.filter((u) => Boolean(u.role_temp_expires_at)).length;
+  const temporaryRoleCount = enrichedUsers.filter((u) => Boolean(u.role_temp_expires_at)).length;
 
   return NextResponse.json({
-    users,
+    users: enrichedUsers,
     rolePermissions,
     auditLogs,
     recentLogins,
@@ -139,6 +158,63 @@ export async function PATCH(request: Request) {
 
   const actorUuid = getActorUuid(auth.profile);
   const actionType = String(body.action || 'update');
+
+  if (actionType === 'reset_login_access') {
+    if (auth.profile.role !== 'super_administrator') {
+      return NextResponse.json(
+        { error: 'Only the Super Administrator may reset a user login identity.' },
+        { status: 403 }
+      );
+    }
+    await dbQuery(`delete from public.connected_accounts where user_id = $1`, [userId]).catch(() => {});
+    await dbQuery(`update public.password_reset_tokens set used_at = now() where user_id = $1 and used_at is null`, [userId]).catch(() => {});
+    const updated = await dbQueryOne(
+      `update public.user_profiles
+       set password_hash = null,
+           session_version = coalesce(session_version, 1) + 1,
+           account_status = 'active',
+           is_active = true,
+           updated_at = now()
+       where id = $1
+       returning id, full_name, email, role, is_active, account_status`,
+      [userId]
+    );
+    await writeAuditLog({
+      actor: auth.profile,
+      action: 'USER_LOGIN_ACCESS_RESET',
+      targetTable: 'user_profiles',
+      targetId: userId,
+      details: { email: target.email, ministryRecordsPreserved: true },
+    });
+    return NextResponse.json({
+      ok: true,
+      user: updated,
+      message: 'Login access reset cleanly. Existing ministry records are preserved, and the member can now register fresh credentials.',
+    });
+  }
+
+  if (actionType === 'suspend' || actionType === 'reactivate') {
+    const nextActive = actionType === 'reactivate';
+    const nextStatus = nextActive ? 'active' : 'suspended';
+    const updated = await dbQueryOne(
+      `update public.user_profiles
+       set is_active = $1,
+           account_status = $2,
+           session_version = coalesce(session_version, 1) + 1,
+           updated_at = now()
+       where id = $3
+       returning id, full_name, email, role, is_active, account_status`,
+      [nextActive, nextStatus, userId]
+    );
+    await writeAuditLog({
+      actor: auth.profile,
+      action: nextActive ? 'USER_ACCOUNT_REACTIVATED' : 'USER_ACCOUNT_SUSPENDED',
+      targetTable: 'user_profiles',
+      targetId: userId,
+      details: { email: target.email, nextStatus },
+    });
+    return NextResponse.json({ ok: true, user: updated });
+  }
 
   if (actionType === 'restore_role' || actionType === 'revoke_temp' || actionType === 'revoke_all') {
     const restoreRole: RoleName = actionType === 'revoke_all' ? 'viewer' : target.previous_role || 'viewer';
@@ -294,4 +370,117 @@ export async function PATCH(request: Request) {
   }
 
   return NextResponse.json({ user: updated });
+}
+
+// DELETE: Permanently delete a user's LOGIN IDENTITY while preserving all ministry records
+export async function DELETE(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: 'Neon database not configured.' }, { status: 503 });
+  }
+  const auth = await requirePermission('users.manage');
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+  if (auth.profile.role !== 'super_administrator') {
+    return NextResponse.json(
+      { error: 'Only the Super Administrator may permanently delete login accounts.' },
+      { status: 403 }
+    );
+  }
+
+  const { searchParams } = new URL(request.url);
+  const userId = String(searchParams.get('userId') || '').trim();
+  if (!userId) {
+    return NextResponse.json({ error: 'userId is required.' }, { status: 400 });
+  }
+
+  if (userId === auth.profile.id) {
+    return NextResponse.json(
+      { error: 'You cannot delete your own Super Administrator login account.' },
+      { status: 400 }
+    );
+  }
+
+  const target = await dbQueryOne<{
+    id: string;
+    email: string;
+    full_name: string;
+    role: RoleName;
+    neon_auth_user_id: string | null;
+  }>(
+    `select id, email, full_name, role, neon_auth_user_id
+     from public.user_profiles
+     where id = $1
+     limit 1`,
+    [userId]
+  );
+
+  if (!target) {
+    return NextResponse.json({ error: 'Account not found.' }, { status: 404 });
+  }
+
+  if (target.role === 'super_administrator') {
+    const countRow = await dbQueryOne<{ cnt: string }>(
+      `select count(*)::text as cnt from public.user_profiles where role = 'super_administrator' and is_active = true`
+    );
+    if (Number(countRow?.cnt || 0) <= 1) {
+      return NextResponse.json(
+        { error: 'Cannot delete the last remaining Super Administrator account.' },
+        { status: 400 }
+      );
+    }
+  }
+
+  // 1. Call Neon Auth admin remove-user endpoint when configured
+  const neonBase = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/+$/, '');
+  if (neonBase && target.neon_auth_user_id) {
+    try {
+      await fetch(`${neonBase}/admin/remove-user`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: target.neon_auth_user_id }),
+      });
+    } catch {
+      // continue revoking local auth identity
+    }
+  }
+
+  // 2. Remove linked OAuth connections and invalidate pending recovery tokens
+  await dbQuery(`delete from public.connected_accounts where user_id = $1`, [userId]).catch(() => {});
+  await dbQuery(`delete from public.password_reset_tokens where user_id = $1`, [userId]).catch(() => {});
+
+  // 3. Soft-archive the profile row with anonymized deleted email so ALL ministry/attendance/finance
+  //    records keep intact foreign keys AND the original email can register a fresh login immediately.
+  const archivedEmail = `deleted+${userId}@deleted.ctgm.local`;
+  await dbQuery(
+    `update public.user_profiles
+     set email = $1,
+         password_hash = null,
+         neon_auth_user_id = null,
+         is_active = false,
+         account_status = 'deleted',
+         role = 'viewer',
+         custom_permissions = '[]'::jsonb,
+         session_version = coalesce(session_version, 1) + 1,
+         updated_at = now()
+     where id = $2`,
+    [archivedEmail, userId]
+  );
+
+  await writeAuditLog({
+    actor: auth.profile,
+    action: 'LOGIN_ACCOUNT_PERMANENTLY_DELETED',
+    targetTable: 'user_profiles',
+    targetId: userId,
+    details: {
+      deletedOriginalEmail: target.email,
+      fullName: target.full_name,
+      previousRole: target.role,
+      ministryRecordsPreserved: true,
+    },
+  });
+
+  return NextResponse.json({
+    ok: true,
+    message: `Login account for ${target.email} deleted and all sessions revoked. Ministry records were preserved and the email may now register a fresh account.`,
+  });
 }

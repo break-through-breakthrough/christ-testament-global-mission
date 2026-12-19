@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Clock, RotateCcw, Search, ShieldAlert, ShieldOff, UserCheck, Users } from 'lucide-react';
+import { Clock, KeyRound, PauseCircle, PlayCircle, RotateCcw, Search, ShieldAlert, ShieldOff, Trash2, UserCheck, Users } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -36,6 +36,7 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
   const [filter, setFilter] = useState<'all' | 'logged_in' | 'never_logged_in' | 'assigned_leaders' | 'temporary'>('all');
 
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
+  const [deleteConfirmUser, setDeleteConfirmUser] = useState<UserProfile | null>(null);
   const [editRole, setEditRole] = useState<RoleName>('authorized_editor');
   const [editPerms, setEditPerms] = useState<string[]>([]);
   const [editDepartment, setEditDepartment] = useState('');
@@ -77,6 +78,8 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
       return (
         u.full_name.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
+        u.id.toLowerCase().includes(q) ||
+        String((u as UserProfile & { phone_number?: string | null }).phone_number || '').toLowerCase().includes(q) ||
         (u.role || '').toLowerCase().includes(q) ||
         (u.department || '').toLowerCase().includes(q)
       );
@@ -200,6 +203,39 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
     }
   };
 
+  const handleAccountAction = async (target: UserProfile, action: 'suspend' | 'reactivate' | 'reset_login_access') => {
+    const res = await fetch('/api/admin/users', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: target.id, action }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      onSaved(data.message || `Account updated for ${target.full_name}.`);
+      await loadUsers();
+    } else {
+      onSaved(`Error: ${data.error || 'Account action failed.'}`);
+    }
+  };
+
+  const confirmDeleteLoginAccount = async () => {
+    if (!deleteConfirmUser) return;
+    const target = deleteConfirmUser;
+    const res = await fetch(`/api/admin/users?userId=${encodeURIComponent(target.id)}`, {
+      method: 'DELETE',
+    });
+    const data = await res.json().catch(() => ({}));
+    setDeleteConfirmUser(null);
+    if (res.ok) {
+      onSaved(data.message || `Login account deleted for ${target.email}.`);
+      await loadUsers();
+    } else {
+      onSaved(`Error: ${data.error || 'Could not delete login account.'}`);
+    }
+  };
+
+  const isSuperAdmin = user?.role === 'super_administrator';
+
   return (
     <div className="space-y-6">
       {/* Login & Role Summary Cards */}
@@ -253,7 +289,7 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name or Gmail address..."
+                placeholder="Search name, email, phone, or ID..."
                 className="pl-8 pr-3 py-1.5 rounded border ctgm-surface text-xs min-w-[220px]"
               />
             </div>
@@ -376,6 +412,34 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                             {hasTemp ? 'Restore Original' : 'Revoke to Member'}
                           </button>
                         )}
+                        {!isPrimaryProtected && !isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => handleAccountAction(u, u.is_active ? 'suspend' : 'reactivate')}
+                            className="px-2.5 py-1 rounded border ctgm-surface text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {u.is_active ? <PauseCircle className="w-3 h-3" /> : <PlayCircle className="w-3 h-3" />}
+                            {u.is_active ? 'Suspend' : 'Reactivate'}
+                          </button>
+                        )}
+                        {isSuperAdmin && !isSelf && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleAccountAction(u, 'reset_login_access')}
+                              className="px-2.5 py-1 rounded border border-amber-300 text-amber-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <KeyRound className="w-3 h-3" /> Reset Login
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteConfirmUser(u)}
+                              className="px-2.5 py-1 rounded border border-red-400 bg-red-50 text-red-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" /> Delete Login
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -385,6 +449,42 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
           </table>
         </div>
       </div>
+
+      {/* Delete Login Account Confirmation Modal */}
+      {deleteConfirmUser && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <div className="ctgm-surface border-2 border-red-400 rounded-lg max-w-md w-full p-6 space-y-4">
+            <h4 className="font-serif-editorial text-xl font-semibold text-red-800">
+              Permanently Delete Login Account?
+            </h4>
+            <p className="text-xs leading-relaxed">
+              You are about to delete the authentication login for <strong>{deleteConfirmUser.full_name}</strong> (
+              <span className="font-mono-data">{deleteConfirmUser.email}</span>).
+            </p>
+            <div className="p-3 rounded border border-amber-300 bg-amber-50 text-amber-900 text-xs space-y-1">
+              <div>• All active sessions and linked social logins will be revoked immediately.</div>
+              <div>• Their ministry, attendance, baptism, testimony, and financial records will be <strong>preserved safely</strong>.</div>
+              <div>• They will be able to register a brand-new login account using the same email.</div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmUser(null)}
+                className="px-4 py-2 rounded border ctgm-surface text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteLoginAccount}
+                className="px-4 py-2 rounded bg-red-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Confirm Delete Login
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Section-Specific Permission Assignment Modal */}
       {editingUser && (

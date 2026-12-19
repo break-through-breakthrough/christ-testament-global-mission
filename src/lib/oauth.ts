@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { getSiteBaseUrl } from './site-config';
 
-export type SocialProviderId = 'google' | 'facebook' | 'apple' | 'microsoft';
+export type SocialProviderId = 'google' | 'github' | 'facebook' | 'apple' | 'microsoft';
 
 export interface SocialProviderDescriptor {
   id: SocialProviderId;
@@ -12,9 +12,10 @@ export interface SocialProviderDescriptor {
 
 const PROVIDER_META: Record<SocialProviderId, { label: string; priority: number }> = {
   google: { label: 'Continue with Google', priority: 1 },
-  facebook: { label: 'Continue with Facebook', priority: 2 },
-  apple: { label: 'Continue with Apple', priority: 3 },
-  microsoft: { label: 'Continue with Microsoft', priority: 4 },
+  github: { label: 'Continue with GitHub', priority: 2 },
+  facebook: { label: 'Continue with Facebook', priority: 3 },
+  apple: { label: 'Continue with Apple', priority: 4 },
+  microsoft: { label: 'Continue with Microsoft', priority: 5 },
 };
 
 export function getProviderCredentials(provider: SocialProviderId): {
@@ -25,6 +26,12 @@ export function getProviderCredentials(provider: SocialProviderId): {
     return {
       clientId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
       clientSecret: (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
+    };
+  }
+  if (provider === 'github') {
+    return {
+      clientId: (process.env.GITHUB_CLIENT_ID || '').trim(),
+      clientSecret: (process.env.GITHUB_CLIENT_SECRET || '').trim(),
     };
   }
   if (provider === 'facebook') {
@@ -54,7 +61,7 @@ export function getConfiguredSocialProviders(): SocialProviderDescriptor[] {
       .filter(Boolean)
   );
 
-  const ids: SocialProviderId[] = ['google', 'facebook', 'apple', 'microsoft'];
+  const ids: SocialProviderId[] = ['google', 'github', 'facebook', 'apple', 'microsoft'];
   return ids
     .map((id) => {
       const creds = getProviderCredentials(id);
@@ -135,6 +142,15 @@ export function buildOAuthAuthorizeUrl(
         prompt: 'select_account',
       });
       return `https://accounts.google.com/o/oauth2/v2/auth?${p.toString()}`;
+    }
+    if (provider === 'github') {
+      const p = new URLSearchParams({
+        client_id: creds.clientId,
+        redirect_uri: redirectUri,
+        scope: 'read:user user:email',
+        state,
+      });
+      return `https://github.com/login/oauth/authorize?${p.toString()}`;
     }
     if (provider === 'facebook') {
       const p = new URLSearchParams({

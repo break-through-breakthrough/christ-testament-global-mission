@@ -5,7 +5,7 @@ import { writeAuditLog } from '@/lib/auth-server';
 import { getSiteBaseUrl } from '@/lib/site-config';
 
 const GENERIC_OK_MSG =
-  'If an account with that email address exists, we have sent password reset instructions. Please check your inbox and spam folder.';
+  'If an account with that email address exists, we have sent password reset instructions to your inbox. Please check Gmail and your Spam folder.';
 
 const recentRequests = new Map<string, number[]>();
 
@@ -25,10 +25,10 @@ async function sendResetEmailViaResend(params: {
   to: string;
   fullName: string;
   resetUrl: string;
-}): Promise<boolean> {
+}): Promise<{ ok: boolean; error?: string }> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) return false;
-  const from = process.env.EMAIL_FROM?.trim() || 'CTGM <noreply@ctgm.org>';
+  if (!apiKey) return { ok: false, error: 'RESEND_API_KEY is not configured.' };
+  const from = process.env.EMAIL_FROM?.trim() || 'Christ Testament Global Mission <onboarding@resend.dev>';
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -45,18 +45,25 @@ async function sendResetEmailViaResend(params: {
             <div style="color:#8b6f3e;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">Christ Testament Global Mission</div>
             <h2 style="color:#161e2e;margin:8px 0 12px;">Password Reset Request</h2>
             <p style="color:#334155;font-size:14px;line-height:1.5;">Hello ${params.fullName || 'Member'},</p>
-            <p style="color:#334155;font-size:14px;line-height:1.5;">We received a request to reset the password for your CTGM account. Click the button below to create a new password. This secure link expires in 1 hour and works only once.</p>
+            <p style="color:#334155;font-size:14px;line-height:1.5;">We received a request to reset your CTGM password. Click the button below to create a new password. This link expires in 1 hour and can be used only once.</p>
             <p style="margin:24px 0;">
               <a href="${params.resetUrl}" style="background:#161e2e;color:#f4dda8;text-decoration:none;padding:12px 24px;border-radius:6px;font-weight:700;font-size:13px;display:inline-block;">RESET MY PASSWORD</a>
             </p>
-            <p style="color:#64748b;font-size:12px;line-height:1.5;">If you did not request a password reset, you can safely ignore this email. Your existing password remains unchanged.</p>
+            <p style="color:#64748b;font-size:12px;line-height:1.5;">If you did not request this, you can safely ignore this email.</p>
           </div>
         `,
       }),
     });
-    return res.ok;
-  } catch {
-    return false;
+    if (!res.ok) {
+      const detail = await res.json().catch(() => ({}));
+      return {
+        ok: false,
+        error: String(detail?.message || detail?.error || `Email provider returned HTTP ${res.status}.`),
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Email provider request failed.' };
   }
 }
 
@@ -64,6 +71,19 @@ export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
       { error: 'Authentication database is not configured yet.' },
+      { status: 503 }
+    );
+  }
+
+  // NEVER pretend an email was sent when no email delivery system is configured
+  const neonAuthUrl = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/+$/, '');
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  if (!neonAuthUrl && !resendApiKey) {
+    return NextResponse.json(
+      {
+        error:
+          'Password reset email delivery is not configured on the server yet. An administrator must configure RESEND_API_KEY and EMAIL_FROM (or NEON_AUTH_BASE_URL) in Vercel Environment Variables before reset emails can be delivered to Gmail.',
+      },
       { status: 503 }
     );
   }
@@ -103,41 +123,23 @@ export async function POST(request: Request) {
       [email]
     );
 
-    // Always return identical non-enumerating success message
+    // Non-enumerating response when account does not exist or is inactive
     if (!user || !user.is_active) {
       return NextResponse.json({ ok: true, message: GENERIC_OK_MSG });
     }
 
     const baseUrl = getSiteBaseUrl();
+    let delivered = false;
+    let deliveryError: string | undefined;
 
-    // 1. Trigger Neon Auth password recovery when NEON_AUTH_BASE_URL is configured
-    const neonAuthUrl = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/+$/, '');
-    if (neonAuthUrl) {
-      try {
-        await fetch(`${neonAuthUrl}/forget-password`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: user.email,
-            redirectTo: `${baseUrl}/reset-password`,
-          }),
-        });
-      } catch {
-        // continue with secure token fallback
-      }
-    }
-
-    // 2. Generate single-use hashed token (1 hour expiry) — never store plaintext token
+    // Generate single-use SHA-256 hashed token (1 hour expiry)
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
 
     await dbQuery(
-      `update public.password_reset_tokens
-       set used_at = now()
-       where user_id = $1 and used_at is null`,
+      `update public.password_reset_tokens set used_at = now() where user_id = $1 and used_at is null`,
       [user.id]
     );
-
     await dbQuery(
       `insert into public.password_reset_tokens (user_id, token_hash, expires_at, requested_ip)
        values ($1, $2, now() + interval '1 hour', $3)`,
@@ -145,11 +147,42 @@ export async function POST(request: Request) {
     );
 
     const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
-    const emailSent = await sendResetEmailViaResend({
-      to: user.email,
-      fullName: user.full_name,
-      resetUrl,
-    });
+
+    // 1. Try Resend if configured
+    if (resendApiKey) {
+      const resendRes = await sendResetEmailViaResend({
+        to: user.email,
+        fullName: user.full_name,
+        resetUrl,
+      });
+      if (resendRes.ok) {
+        delivered = true;
+      } else {
+        deliveryError = resendRes.error;
+      }
+    }
+
+    // 2. Try Neon Auth forget-password if configured and not yet delivered
+    if (!delivered && neonAuthUrl) {
+      try {
+        const naRes = await fetch(`${neonAuthUrl}/forget-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: user.email,
+            redirectTo: `${baseUrl}/reset-password`,
+          }),
+        });
+        if (naRes.ok) {
+          delivered = true;
+        } else {
+          const d = await naRes.json().catch(() => ({}));
+          deliveryError = String(d?.message || d?.error || `Neon Auth returned HTTP ${naRes.status}.`);
+        }
+      } catch (err) {
+        deliveryError = err instanceof Error ? err.message : 'Neon Auth recovery request failed.';
+      }
+    }
 
     await writeAuditLog({
       actor: {
@@ -162,15 +195,23 @@ export async function POST(request: Request) {
         is_active: true,
         created_at: new Date().toISOString(),
       },
-      action: 'PASSWORD_RESET_REQUESTED',
+      action: delivered ? 'PASSWORD_RESET_EMAIL_SENT' : 'PASSWORD_RESET_EMAIL_FAILED',
       targetTable: 'user_profiles',
       targetId: user.id,
       details: {
-        emailSent,
-        neonAuthConfigured: Boolean(neonAuthUrl),
-        socialOnlyAccount: !user.password_hash && user.auth_provider !== 'email',
+        delivered,
+        providerError: deliveryError || null,
       },
     });
+
+    if (!delivered) {
+      return NextResponse.json(
+        {
+          error: `Could not deliver password reset email right now (${deliveryError || 'email provider error'}). Please try again later or contact CTGM Administration.`,
+        },
+        { status: 502 }
+      );
+    }
 
     return NextResponse.json({
       ok: true,

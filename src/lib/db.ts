@@ -389,6 +389,8 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   )`,
   `create index if not exists idx_media_slug_history_lookup on public.media_slug_history (entity_type, lower(old_slug))`,
   `alter table public.user_profiles add column if not exists session_version integer not null default 1`,
+  `alter table public.user_profiles add column if not exists account_status text not null default 'active'`,
+  `alter table public.user_profiles add column if not exists phone_number text`,
   `alter table public.user_profiles add column if not exists auth_provider text not null default 'email'`,
   `alter table public.user_profiles add column if not exists email_verified boolean not null default false`,
   `create table if not exists public.password_reset_tokens (
@@ -403,7 +405,7 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `create table if not exists public.connected_accounts (
     id uuid primary key default gen_random_uuid(),
     user_id uuid not null references public.user_profiles(id) on delete cascade,
-    provider text not null check (provider in ('google', 'facebook', 'apple', 'microsoft', 'email')),
+    provider text not null check (provider in ('google', 'github', 'facebook', 'apple', 'microsoft', 'email')),
     provider_account_id text not null,
     provider_email text,
     provider_email_verified boolean not null default false,
