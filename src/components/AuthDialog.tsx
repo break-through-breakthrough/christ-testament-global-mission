@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Eye, EyeOff, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { PasswordInput } from './PasswordInput';
 import { usePortal } from './PortalContext';
 import { MinistryLogo } from './MinistryLogo';
 import { ROLE_LABELS } from '@/lib/permissions';
@@ -29,12 +30,12 @@ export function AuthDialog({
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [role, setRole] = useState<RoleName>('administrator');
   const [department, setDepartment] = useState('');
   const [leadershipCode, setLeadershipCode] = useState('');
   const [quickPin, setQuickPin] = useState('');
   const [loading, setLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
   const [socialProviders, setSocialProviders] = useState<Array<{ id: string; label: string }>>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -108,6 +109,12 @@ export function AuthDialog({
           router.push(redirectTo);
         }
       } else if (mode === 'register') {
+        if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+          throw new Error('Password must be at least 8 characters and include both letters and numbers.');
+        }
+        if (password !== confirmPassword) {
+          throw new Error('Password and Confirm Password do not match.');
+        }
         const res = await fetch('/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -228,9 +235,10 @@ export function AuthDialog({
                 ordinary member accounts.
               </p>
               <div>
-                <label className="block text-xs font-medium mb-1">Manager Quick PIN</label>
-                <input
-                  type="password"
+                <PasswordInput
+                  id="quick-pin-input"
+                  label="Manager Quick PIN"
+                  toggleLabel="Manager Quick PIN"
                   inputMode="numeric"
                   required
                   minLength={4}
@@ -334,36 +342,46 @@ export function AuthDialog({
                 </div>
 
                 {mode !== 'recovery' && (
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium">Password</label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <PasswordInput
+                        id="auth-password"
+                        label="Password"
+                        toggleLabel="password"
                         required
                         minLength={8}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        className="w-full px-3 py-2 pr-10 rounded border ctgm-surface text-sm"
+                        className="w-full px-3 py-2 rounded border ctgm-surface text-sm"
                       />
-                      <button
-                        type="button"
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        onClick={() => setShowPassword((v) => !v)}
-                        className="absolute right-2.5 top-2.5 ctgm-muted cursor-pointer"
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
+                      {mode === 'signin' && (
+                        <div className="flex justify-end">
+                          <Link
+                            href="/forgot-password"
+                            onClick={onClose}
+                            className="text-xs font-medium underline"
+                            style={{ color: 'var(--ctgm-accent)' }}
+                          >
+                            Forgot Password?
+                          </Link>
+                        </div>
+                      )}
                     </div>
-                    {mode === 'signin' && (
-                      <div className="flex justify-end">
-                        <Link
-                          href="/forgot-password"
-                          onClick={onClose}
-                          className="text-xs font-medium underline"
-                          style={{ color: 'var(--ctgm-accent)' }}
-                        >
-                          Forgot Password?
-                        </Link>
+                    {mode === 'register' && (
+                      <div className="space-y-1">
+                        <PasswordInput
+                          id="auth-confirm-password"
+                          label="Confirm Password"
+                          toggleLabel="confirm password"
+                          required
+                          minLength={8}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          className="w-full px-3 py-2 rounded border ctgm-surface text-sm"
+                        />
+                        {confirmPassword.length > 0 && password !== confirmPassword && (
+                          <p className="text-[11px] text-red-700">Passwords do not match.</p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -400,9 +418,10 @@ export function AuthDialog({
                       </div>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-1">Leadership Authorization Code</label>
-                      <input
-                        type="password"
+                      <PasswordInput
+                        id="leadership-auth-code"
+                        label="Leadership Authorization Code"
+                        toggleLabel="Leadership Authorization Code"
                         required
                         value={leadershipCode}
                         onChange={(e) => setLeadershipCode(e.target.value)}

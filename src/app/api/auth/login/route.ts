@@ -171,16 +171,52 @@ export async function PATCH(request: Request) {
   }
 
   const body = await request.json();
+  const currentPassword = String(body.currentPassword || '');
   const newPassword = String(body.newPassword || '');
-  if (newPassword.length < 8) {
-    return NextResponse.json({ error: 'Password must be at least 8 characters.' }, { status: 400 });
+  const confirmPassword = String(body.confirmPassword || '');
+
+  if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+    return NextResponse.json(
+      { error: 'New password must be at least 8 characters and include both letters and numbers.' },
+      { status: 400 }
+    );
+  }
+
+  if (confirmPassword && newPassword !== confirmPassword) {
+    return NextResponse.json({ error: 'New password and confirm password do not match.' }, { status: 400 });
+  }
+
+  const row = await dbQueryOne<{ password_hash: string | null }>(
+    `select password_hash from public.user_profiles where id = $1 limit 1`,
+    [profile.id]
+  );
+
+  if (row?.password_hash) {
+    if (!currentPassword) {
+      return NextResponse.json({ error: 'Please enter your current password.' }, { status: 400 });
+    }
+    const matches = await bcrypt.compare(currentPassword, row.password_hash);
+    if (!matches) {
+      return NextResponse.json({ error: 'Current password is incorrect.' }, { status: 403 });
+    }
   }
 
   const hash = await bcrypt.hash(newPassword, 12);
   await dbQuery(
-    `update public.user_profiles set password_hash = $1, updated_at = now() where id = $2`,
+    `update public.user_profiles
+     set password_hash = $1,
+         session_version = coalesce(session_version, 1) + 1,
+         updated_at = now()
+     where id = $2`,
     [hash, profile.id]
   );
+
+  await writeAuditLog({
+    actor: profile,
+    action: 'PASSWORD_CHANGED',
+    targetTable: 'user_profiles',
+    targetId: profile.id,
+  });
 
   return NextResponse.json({ ok: true });
 }

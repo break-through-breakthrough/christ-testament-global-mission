@@ -10,6 +10,7 @@ import { ROLE_LABELS } from '@/lib/permissions';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import { AuthDialog } from '@/components/AuthDialog';
+import { PasswordInput } from '@/components/PasswordInput';
 import { PushNotificationsPanel } from '@/components/PushNotificationsPanel';
 
 export default function ProfileNotesPage() {
@@ -27,7 +28,9 @@ export default function ProfileNotesPage() {
 
   const [fullName, setFullName] = useState(user?.full_name || '');
   const [notificationsEnabled, setNotificationsEnabled] = useState(user?.notifications_enabled ?? true);
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [profileMsg, setProfileMsg] = useState('');
 
   const [noteSearch, setNoteSearch] = useState('');
@@ -72,17 +75,28 @@ export default function ProfileNotesPage() {
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!dbConfigured || newPassword.length < 8) return;
+    setProfileMsg('');
+    if (!dbConfigured) return;
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      setProfileMsg('New password must be at least 8 characters and include both letters and numbers.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setProfileMsg('New password and Confirm New Password do not match.');
+      return;
+    }
     const res = await fetch('/api/auth/login', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ newPassword }),
+      body: JSON.stringify({ currentPassword, newPassword, confirmPassword: confirmNewPassword }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       setProfileMsg(data.error || 'Could not update password.');
     } else {
+      setCurrentPassword('');
       setNewPassword('');
+      setConfirmNewPassword('');
       setProfileMsg('Password updated securely.');
     }
   };
@@ -196,16 +210,43 @@ export default function ProfileNotesPage() {
                   </button>
                 </form>
 
-                <form onSubmit={handlePasswordChange} className="pt-3 border-t space-y-2" style={{ borderColor: 'var(--ctgm-border)' }}>
-                  <label className="block text-xs font-medium">Update Password</label>
-                  <input
-                    type="password"
+                <form onSubmit={handlePasswordChange} className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--ctgm-border)' }}>
+                  <div className="text-xs font-semibold">Change Password</div>
+                  <PasswordInput
+                    id="profile-current-password"
+                    label="Current Password"
+                    toggleLabel="current password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Enter current password"
+                    className="w-full px-3 py-2 rounded border ctgm-surface text-xs"
+                  />
+                  <PasswordInput
+                    id="profile-new-password"
+                    label="New Password"
+                    toggleLabel="new password"
+                    required
                     minLength={8}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="New password (min 8 chars)"
+                    placeholder="Min 8 chars, letters & numbers"
                     className="w-full px-3 py-2 rounded border ctgm-surface text-xs"
                   />
+                  <PasswordInput
+                    id="profile-confirm-password"
+                    label="Confirm New Password"
+                    toggleLabel="confirm new password"
+                    required
+                    minLength={8}
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="w-full px-3 py-2 rounded border ctgm-surface text-xs"
+                  />
+                  {confirmNewPassword.length > 0 && newPassword !== confirmNewPassword && (
+                    <p className="text-[11px] text-red-700">Passwords do not match.</p>
+                  )}
                   <button type="submit" className="w-full py-2 rounded border ctgm-surface text-xs font-semibold cursor-pointer">
                     Update Password
                   </button>

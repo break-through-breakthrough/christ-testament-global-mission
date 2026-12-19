@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { PasswordInput } from '@/components/PasswordInput';
 import { usePortal } from '@/components/PortalContext';
 import { AuthDialog } from '@/components/AuthDialog';
 import { ROLE_LABELS, canAccessStudio, hasPermission } from '@/lib/permissions';
@@ -134,9 +135,10 @@ export default function StudioPage() {
                 <div className="p-2.5 rounded border border-red-300 bg-red-50 text-red-800 text-xs">{pinError}</div>
               )}
               <div>
-                <label className="block text-xs font-medium mb-1">Enter Manager Quick PIN</label>
-                <input
-                  type="password"
+                <PasswordInput
+                  id="studio-quick-pin"
+                  label="Enter Manager Quick PIN"
+                  toggleLabel="Manager Quick PIN"
                   inputMode="numeric"
                   required
                   minLength={4}

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Upload, Trash2, RotateCcw } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
+import { PasswordInput } from '@/components/PasswordInput';
 import { MinistryLogo } from '@/components/MinistryLogo';
 import { DEFAULT_ORGANIZATION_PLACEHOLDER } from '@/lib/defaults';
 import { hasPermission } from '@/lib/permissions';
@@ -453,42 +454,39 @@ export function StudioOrgAndSecurity({
         </p>
         {secError && <div className="p-3 rounded border border-red-300 bg-red-50 text-red-800 text-xs">{secError}</div>}
         {isQuickPinSession ? (
-          <div>
-            <label className="block text-xs font-medium mb-1">Current Manager Quick PIN</label>
-            <input
-              type="password"
-              inputMode="numeric"
-              required
-              value={currentPin}
-              onChange={(e) => setCurrentPin(e.target.value)}
-              className="w-full px-3 py-2 rounded border ctgm-surface text-sm font-mono-data"
-            />
-          </div>
-        ) : (
-          <div>
-            <label className="block text-xs font-medium mb-1">Your Administrator Password</label>
-            <input
-              type="password"
-              required
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full px-3 py-2 rounded border ctgm-surface text-sm"
-            />
-          </div>
-        )}
-        <div>
-          <label className="block text-xs font-medium mb-1">New Manager Quick PIN (4–10 digits)</label>
-          <input
-            type="password"
+          <PasswordInput
+            id="sec-current-pin"
+            label="Current Manager Quick PIN"
+            toggleLabel="current Manager Quick PIN"
             inputMode="numeric"
             required
-            pattern="\d{4,10}"
-            value={newPin}
-            onChange={(e) => setNewPin(e.target.value)}
-            placeholder="Digits only (4–10)"
+            value={currentPin}
+            onChange={(e) => setCurrentPin(e.target.value)}
             className="w-full px-3 py-2 rounded border ctgm-surface text-sm font-mono-data"
           />
-        </div>
+        ) : (
+          <PasswordInput
+            id="sec-admin-password-pin"
+            label="Your Administrator Password"
+            toggleLabel="administrator password"
+            required
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            className="w-full px-3 py-2 rounded border ctgm-surface text-sm"
+          />
+        )}
+        <PasswordInput
+          id="sec-new-pin"
+          label="New Manager Quick PIN (4–10 digits)"
+          toggleLabel="new Manager Quick PIN"
+          inputMode="numeric"
+          required
+          pattern="\d{4,10}"
+          value={newPin}
+          onChange={(e) => setNewPin(e.target.value)}
+          placeholder="Digits only (4–10)"
+          className="w-full px-3 py-2 rounded border ctgm-surface text-sm font-mono-data"
+        />
         <button type="submit" className="px-5 py-2.5 rounded ctgm-btn-accent text-xs font-semibold uppercase tracking-wider cursor-pointer">
           Update Quick PIN
         </button>
@@ -499,27 +497,25 @@ export function StudioOrgAndSecurity({
         <p className="text-xs ctgm-muted">
           Required when registering new Leadership Staff accounts. Stored as a cryptographic hash in Neon PostgreSQL and logged in audit history.
         </p>
-        <div>
-          <label className="block text-xs font-medium mb-1">Your Current Administrator Password</label>
-          <input
-            type="password"
-            required
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            className="w-full px-3 py-2 rounded border ctgm-surface text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium mb-1">New Leadership Authorization Code (min 8 characters)</label>
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={newCode}
-            onChange={(e) => setNewCode(e.target.value)}
-            className="w-full px-3 py-2 rounded border ctgm-surface text-sm font-mono-data"
-          />
-        </div>
+        <PasswordInput
+          id="sec-admin-password-code"
+          label="Your Current Administrator Password"
+          toggleLabel="current administrator password"
+          required
+          value={currentPassword}
+          onChange={(e) => setCurrentPassword(e.target.value)}
+          className="w-full px-3 py-2 rounded border ctgm-surface text-sm"
+        />
+        <PasswordInput
+          id="sec-new-auth-code"
+          label="New Leadership Authorization Code (min 8 characters)"
+          toggleLabel="new Leadership Authorization Code"
+          required
+          minLength={8}
+          value={newCode}
+          onChange={(e) => setNewCode(e.target.value)}
+          className="w-full px-3 py-2 rounded border ctgm-surface text-sm font-mono-data"
+        />
         <button type="submit" className="px-5 py-2.5 rounded ctgm-btn-primary text-xs font-semibold uppercase tracking-wider cursor-pointer">
           Update Authorization Code
         </button>
