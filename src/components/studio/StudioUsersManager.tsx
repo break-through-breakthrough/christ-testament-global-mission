@@ -37,6 +37,9 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
 
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [deleteConfirmUser, setDeleteConfirmUser] = useState<UserProfile | null>(null);
+  const [deleteMode, setDeleteMode] = useState<'login_only' | 'remove_membership'>('login_only');
+  const [deleteConfirmEmail, setDeleteConfirmEmail] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [editRole, setEditRole] = useState<RoleName>('authorized_editor');
   const [editPerms, setEditPerms] = useState<string[]>([]);
   const [editDepartment, setEditDepartment] = useState('');
@@ -221,16 +224,28 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
   const confirmDeleteLoginAccount = async () => {
     if (!deleteConfirmUser) return;
     const target = deleteConfirmUser;
-    const res = await fetch(`/api/admin/users?userId=${encodeURIComponent(target.id)}`, {
-      method: 'DELETE',
-    });
-    const data = await res.json().catch(() => ({}));
-    setDeleteConfirmUser(null);
-    if (res.ok) {
-      onSaved(data.message || `Login account deleted for ${target.email}.`);
-      await loadUsers();
-    } else {
-      onSaved(`Error: ${data.error || 'Could not delete login account.'}`);
+    setDeletingAccount(true);
+    try {
+      const res = await fetch(
+        `/api/admin/users?userId=${encodeURIComponent(target.id)}&mode=${encodeURIComponent(deleteMode)}`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json().catch(() => ({}));
+      setDeleteConfirmUser(null);
+      setDeleteConfirmEmail('');
+      if (res.ok) {
+        onSaved(
+          data.message ||
+            (deleteMode === 'remove_membership'
+              ? `${target.full_name} removed from CTGM membership.`
+              : `Email/login account deleted for ${target.email}.`)
+        );
+        await loadUsers();
+      } else {
+        onSaved(`Error: ${data.error || 'Could not complete account removal.'}`);
+      }
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -299,11 +314,11 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-serif-editorial text-xl font-semibold">
-              Assign Leaders by Section Responsibility ({filteredUsers.length})
+              Manage Members and Accounts ({filteredUsers.length})
             </h3>
             <p className="text-xs ctgm-muted">
-              Search any registered member by name or Gmail address, select specific sections they should manage
-              (without granting access to unrelated sections), set an optional expiry date, or restore Ordinary Member access.
+              View every member, linked sign-in providers (Google, Facebook, GitHub, Apple, Email), assign section responsibilities,
+              delete an email/login account so someone can register afresh, or remove a member from active CTGM membership.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -363,9 +378,19 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                 const hasLeadershipAccess = u.role !== 'viewer' || (u.custom_permissions || []).length > 0;
                 return (
                   <tr key={u.id}>
-                    <td className="py-2.5 pr-3">
+                    <td className="py-2.5 pr-3 space-y-1">
                       <div className="font-semibold">{u.full_name}</div>
                       <div className="font-mono-data text-[11px] ctgm-muted">{u.email}</div>
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {((u as UserProfile & { connected_providers?: string[] }).connected_providers || ['email']).map((prov) => (
+                          <span
+                            key={prov}
+                            className="px-1.5 py-0.5 rounded border ctgm-surface-alt text-[10px] uppercase font-mono-data"
+                          >
+                            {prov}
+                          </span>
+                        ))}
+                      </div>
                     </td>
                     <td className="py-2.5 pr-3 space-y-1">
                       <div className="font-semibold">{ROLE_LABELS[u.role] || u.role}</div>
@@ -466,10 +491,25 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
                             </button>
                             <button
                               type="button"
-                              onClick={() => setDeleteConfirmUser(u)}
+                              onClick={() => {
+                                setDeleteMode('login_only');
+                                setDeleteConfirmEmail('');
+                                setDeleteConfirmUser(u);
+                              }}
                               className="px-2.5 py-1 rounded border border-red-400 bg-red-50 text-red-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <Trash2 className="w-3 h-3" /> Delete Login
+                              <Trash2 className="w-3 h-3" /> Delete Email/Login Account
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteMode('remove_membership');
+                                setDeleteConfirmEmail('');
+                                setDeleteConfirmUser(u);
+                              }}
+                              className="px-2.5 py-1 rounded border border-slate-400 bg-slate-100 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <ShieldOff className="w-3 h-3" /> Remove Member
                             </button>
                           </>
                         )}
@@ -512,36 +552,70 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
         </div>
       )}
 
-      {/* Delete Login Account Confirmation Modal */}
+      {/* Delete Login Account vs Remove Membership Confirmation Modal */}
       {deleteConfirmUser && (
         <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
           <div className="ctgm-surface border-2 border-red-400 rounded-lg max-w-md w-full p-6 space-y-4">
             <h4 className="font-serif-editorial text-xl font-semibold text-red-800">
-              Permanently Delete Login Account?
+              {deleteMode === 'remove_membership'
+                ? 'Remove Member from CTGM Membership?'
+                : 'Delete Email / Login Account?'}
             </h4>
             <p className="text-xs leading-relaxed">
-              You are about to delete the authentication login for <strong>{deleteConfirmUser.full_name}</strong> (
+              Affected member: <strong>{deleteConfirmUser.full_name}</strong> (
               <span className="font-mono-data">{deleteConfirmUser.email}</span>).
             </p>
-            <div className="p-3 rounded border border-amber-300 bg-amber-50 text-amber-900 text-xs space-y-1">
-              <div>• All active sessions and linked social logins will be revoked immediately.</div>
-              <div>• Their ministry, attendance, baptism, testimony, and financial records will be <strong>preserved safely</strong>.</div>
-              <div>• They will be able to register a brand-new login account using the same email.</div>
+            {deleteMode === 'remove_membership' ? (
+              <div className="p-3 rounded border border-amber-300 bg-amber-50 text-amber-900 text-xs space-y-1">
+                <div>• Deactivates membership and revokes all active sessions &amp; linked sign-in providers.</div>
+                <div>• Clears any previous leadership role and permissions.</div>
+                <div>• Historical financial, attendance, baptism, and testimony records remain <strong>preserved</strong>.</div>
+              </div>
+            ) : (
+              <div className="p-3 rounded border border-amber-300 bg-amber-50 text-amber-900 text-xs space-y-1">
+                <div>• Deletes the authentication login and revokes all active sessions &amp; social-login links.</div>
+                <div>• Frees this email address so the person can register a <strong>fresh login account</strong>.</div>
+                <div>• Previous administrator/leader permissions are <strong>not</strong> restored automatically.</div>
+                <div>• Existing CTGM membership and ministry records remain <strong>preserved safely</strong>.</div>
+              </div>
+            )}
+            <div className="space-y-1 text-xs">
+              <label className="block font-medium">
+                Type <span className="font-mono-data font-semibold">{deleteConfirmUser.email}</span> to confirm:
+              </label>
+              <input
+                type="text"
+                value={deleteConfirmEmail}
+                onChange={(e) => setDeleteConfirmEmail(e.target.value)}
+                placeholder={deleteConfirmUser.email}
+                className="w-full px-3 py-2 rounded border ctgm-surface font-mono-data text-xs"
+              />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setDeleteConfirmUser(null)}
+                onClick={() => {
+                  setDeleteConfirmUser(null);
+                  setDeleteConfirmEmail('');
+                }}
                 className="px-4 py-2 rounded border ctgm-surface text-xs font-semibold cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={
+                  deletingAccount ||
+                  deleteConfirmEmail.trim().toLowerCase() !== deleteConfirmUser.email.trim().toLowerCase()
+                }
                 onClick={confirmDeleteLoginAccount}
-                className="px-4 py-2 rounded bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                Confirm Delete Login
+                {deletingAccount
+                  ? 'Processing...'
+                  : deleteMode === 'remove_membership'
+                  ? 'Confirm Remove Member'
+                  : 'Confirm Delete Login'}
               </button>
             </div>
           </div>

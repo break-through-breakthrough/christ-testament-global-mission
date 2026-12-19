@@ -499,6 +499,9 @@ export async function DELETE(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const userId = String(searchParams.get('userId') || '').trim();
+  const modeRaw = String(searchParams.get('mode') || 'login_only').trim().toLowerCase();
+  const mode: 'login_only' | 'remove_membership' =
+    modeRaw === 'remove_membership' ? 'remove_membership' : 'login_only';
   if (!userId) {
     return NextResponse.json({ error: 'userId is required.' }, { status: 400 });
   }
@@ -540,15 +543,17 @@ export async function DELETE(request: Request) {
     }
   }
 
-  // 1. Call Neon Auth admin remove-user endpoint when configured
+  // 1. Delete the user's authentication identity in Neon Auth when configured
   const neonBase = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/+$/, '');
+  let neonAuthDeleted = false;
   if (neonBase && target.neon_auth_user_id) {
     try {
-      await fetch(`${neonBase}/admin/remove-user`, {
+      const naRes = await fetch(`${neonBase}/admin/remove-user`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: target.neon_auth_user_id }),
       });
+      neonAuthDeleted = naRes.ok;
     } catch {
       // continue revoking local auth identity
     }
@@ -558,8 +563,49 @@ export async function DELETE(request: Request) {
   await dbQuery(`delete from public.connected_accounts where user_id = $1`, [userId]).catch(() => {});
   await dbQuery(`delete from public.password_reset_tokens where user_id = $1`, [userId]).catch(() => {});
 
-  // 3. Soft-archive the profile row with anonymized deleted email so ALL ministry/attendance/finance
-  //    records keep intact foreign keys AND the original email can register a fresh login immediately.
+  if (mode === 'remove_membership') {
+    // Deactivate CTGM membership while preserving historical ministry, finance, attendance & baptism records
+    await dbQuery(
+      `update public.user_profiles
+       set password_hash = null,
+           neon_auth_user_id = null,
+           is_active = false,
+           account_status = 'removed',
+           role = 'viewer',
+           custom_permissions = '[]'::jsonb,
+           previous_role = null,
+           previous_custom_permissions = null,
+           role_temp_start_at = null,
+           role_temp_expires_at = null,
+           session_version = coalesce(session_version, 1) + 1,
+           updated_at = now()
+       where id = $1`,
+      [userId]
+    );
+
+    await writeAuditLog({
+      actor: auth.profile,
+      action: 'MEMBER_REMOVED_FROM_MEMBERSHIP',
+      targetTable: 'user_profiles',
+      targetId: userId,
+      details: {
+        memberEmail: target.email,
+        fullName: target.full_name,
+        previousRole: target.role,
+        mode,
+        neonAuthDeleted,
+        historicalRecordsPreserved: true,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      mode,
+      message: `${target.full_name} (${target.email}) has been removed from active CTGM membership and all login sessions were revoked. Historical ministry records were preserved.`,
+    });
+  }
+
+  // mode === 'login_only': Delete Email/Login Account so the person can register afresh
   const archivedEmail = `deleted+${userId}@deleted.ctgm.local`;
   await dbQuery(
     `update public.user_profiles
@@ -570,6 +616,10 @@ export async function DELETE(request: Request) {
          account_status = 'deleted',
          role = 'viewer',
          custom_permissions = '[]'::jsonb,
+         previous_role = null,
+         previous_custom_permissions = null,
+         role_temp_start_at = null,
+         role_temp_expires_at = null,
          session_version = coalesce(session_version, 1) + 1,
          updated_at = now()
      where id = $2`,
@@ -585,12 +635,16 @@ export async function DELETE(request: Request) {
       deletedOriginalEmail: target.email,
       fullName: target.full_name,
       previousRole: target.role,
+      mode,
+      neonAuthDeleted,
       ministryRecordsPreserved: true,
+      canRegisterFresh: true,
     },
   });
 
   return NextResponse.json({
     ok: true,
-    message: `Login account for ${target.email} deleted and all sessions revoked. Ministry records were preserved and the email may now register a fresh account.`,
+    mode,
+    message: `Email/login account for ${target.email} deleted and all sessions revoked. Previous privileges were cleared, ministry records were preserved, and this email may now register a fresh account.`,
   });
 }
