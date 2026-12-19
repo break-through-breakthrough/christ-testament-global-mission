@@ -8,16 +8,24 @@ import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { usePortal } from '@/components/PortalContext';
 import { CommentsSection } from '@/components/CommentsSection';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
+import { getNairobiToday } from '@/lib/daily-cycle';
+import { formatEventDateRange, getEffectiveEventStatus } from '@/lib/event-status';
 import type { EventItem } from '@/lib/types';
 
 export default function EventsPage() {
   const { events, attendance, impactSummary } = usePortal();
-  const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
+  const [tab, setTab] = useState<'upcoming' | 'past' | 'cancelled'>('upcoming');
   const [selected, setSelected] = useState<EventItem | null>(null);
 
-  const visibleEvents = events.filter((e) =>
-    tab === 'upcoming' ? e.status === 'upcoming' : e.status === 'past'
-  );
+  const todayEat = getNairobiToday();
+  const classified = events.map((ev) => ({
+    ...ev,
+    effectiveStatus: getEffectiveEventStatus(ev, todayEat),
+  }));
+  const upcomingCount = classified.filter((e) => e.effectiveStatus === 'upcoming').length;
+  const pastCount = classified.filter((e) => e.effectiveStatus === 'past').length;
+  const cancelledCount = classified.filter((e) => e.effectiveStatus === 'cancelled').length;
+  const visibleEvents = classified.filter((e) => e.effectiveStatus === tab);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -35,21 +43,30 @@ export default function EventsPage() {
             </h1>
           </div>
 
-          <div className="flex gap-2 p-1 rounded ctgm-surface-alt border w-fit text-xs font-semibold">
+          <div className="flex flex-wrap gap-2 p-1 rounded ctgm-surface-alt border w-fit text-xs font-semibold">
             <button
               type="button"
               onClick={() => setTab('upcoming')}
               className={`px-4 py-2 rounded cursor-pointer ${tab === 'upcoming' ? 'ctgm-btn-primary' : 'ctgm-muted'}`}
             >
-              Upcoming Events ({events.filter((e) => e.status === 'upcoming').length})
+              Upcoming Events ({upcomingCount})
             </button>
             <button
               type="button"
               onClick={() => setTab('past')}
               className={`px-4 py-2 rounded cursor-pointer ${tab === 'past' ? 'ctgm-btn-primary' : 'ctgm-muted'}`}
             >
-              Past Events ({events.filter((e) => e.status === 'past').length})
+              Past Events ({pastCount})
             </button>
+            {cancelledCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setTab('cancelled')}
+                className={`px-4 py-2 rounded cursor-pointer ${tab === 'cancelled' ? 'bg-red-700 text-white' : 'text-red-700'}`}
+              >
+                Cancelled ({cancelledCount})
+              </button>
+            )}
           </div>
         </div>
 
@@ -77,6 +94,11 @@ export default function EventsPage() {
                   )}
 
                   <div className="p-5 space-y-2.5">
+                    {ev.effectiveStatus === 'cancelled' && (
+                      <span className="inline-block px-2 py-0.5 rounded bg-red-100 text-red-800 text-[10px] font-bold uppercase tracking-wider">
+                        Cancelled
+                      </span>
+                    )}
                     {ev.theme && (
                       <div className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
                         Theme: {ev.theme}
@@ -88,7 +110,7 @@ export default function EventsPage() {
                     <div className="space-y-1 text-xs ctgm-muted pt-1">
                       <div className="flex items-center gap-2">
                         <Calendar className="w-3.5 h-3.5 shrink-0" />
-                        <span className="font-mono-data">{ev.event_date}</span>
+                        <span className="font-mono-data">{formatEventDateRange(ev.event_date, ev.end_date)}</span>
                       </div>
                       {(ev.start_time || ev.end_time) && (
                         <div className="flex items-center gap-2">

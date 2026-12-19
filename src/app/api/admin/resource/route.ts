@@ -71,6 +71,7 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'description',
     'theme',
     'event_date',
+    'end_date',
     'start_time',
     'end_time',
     'venue',
@@ -336,16 +337,77 @@ export async function POST(request: Request) {
           senderName: auth.profile.full_name,
           dedupeKey: `event-${itemId}`,
         }).catch(() => undefined);
-      } else if (table === 'sermons') {
+      } else if (table === 'sermons' && item?.visibility !== 'unpublished' && item?.visibility !== 'leaders_only') {
         await sendMinistryNotification({
           title: `New Sermon: ${String(item?.title || 'Word & Teaching')}`,
           body: `${item?.preacher || 'CTGM Ministry'} · ${item?.bible_reference || item?.sermon_date || ''}`,
           category: 'sermons',
-          targetUrl: '/sermons',
+          targetUrl: `/sermons/${encodeURIComponent(String(item?.custom_slug || itemId))}`,
           audience: 'all',
           senderId: actorUuid,
           senderName: auth.profile.full_name,
           dedupeKey: `sermon-${itemId}`,
+        }).catch(() => undefined);
+      } else if (table === 'media_gallery' && item?.is_published === true && item?.visibility !== 'unpublished' && item?.visibility !== 'leaders_only') {
+        const isVideo = item.media_type === 'video';
+        await sendMinistryNotification({
+          title: isVideo ? `New Video: ${String(item?.title || 'Ministry Video')}` : `New Photo: ${String(item?.title || 'Ministry Photo')}`,
+          body: String(item?.caption || `Published in ${item?.category || 'CTGM Media'}`).slice(0, 180),
+          category: 'announcements',
+          targetUrl: isVideo
+            ? `/media/video/${encodeURIComponent(String(item?.custom_slug || itemId))}`
+            : `/media/photo/${encodeURIComponent(String(item?.custom_slug || itemId))}`,
+          audience: item?.visibility === 'members_only' ? 'members' : 'all',
+          senderId: actorUuid,
+          senderName: auth.profile.full_name,
+          dedupeKey: `media-${itemId}`,
+        }).catch(() => undefined);
+      } else if (table === 'media_albums' && item?.is_published === true && item?.visibility !== 'unpublished' && item?.visibility !== 'leaders_only') {
+        await sendMinistryNotification({
+          title: `New Group Photos: ${String(item?.title || 'Photo Album')}`,
+          body: String(item?.description || `Browse new photos in ${item?.title || 'this album'}.`).slice(0, 180),
+          category: 'announcements',
+          targetUrl: `/media/album/${encodeURIComponent(String(item?.custom_slug || itemId))}`,
+          audience: item?.visibility === 'members_only' ? 'members' : 'all',
+          senderId: actorUuid,
+          senderName: auth.profile.full_name,
+          dedupeKey: `album-${itemId}`,
+        }).catch(() => undefined);
+      } else if (table === 'scriptures' && item?.visibility !== 'unpublished' && item?.visibility !== 'leaders_only') {
+        await sendMinistryNotification({
+          title: `Daily Scripture: ${String(item?.bible_book || '')} ${String(item?.chapter_verse || '')}`.trim(),
+          body: String(item?.reflection || item?.scripture_text || '').slice(0, 180),
+          category: 'devotions',
+          targetUrl: '/scriptures',
+          audience: 'all',
+          senderId: actorUuid,
+          senderName: auth.profile.full_name,
+          dedupeKey: `scripture-${itemId}`,
+        }).catch(() => undefined);
+      } else if (table === 'projects' && item?.visibility !== 'unpublished' && item?.visibility !== 'leaders_only') {
+        await sendMinistryNotification({
+          title: `Project Update: ${String(item?.name || 'CTGM Project')}`,
+          body: String(item?.description || `${item?.location || 'CTGM'} · ${item?.status || 'active'}`).slice(0, 180),
+          category: 'announcements',
+          targetUrl: '/ministry?tab=projects',
+          audience: 'all',
+          senderId: actorUuid,
+          senderName: auth.profile.full_name,
+          dedupeKey: `project-${itemId}`,
+        }).catch(() => undefined);
+      } else if (table === 'ministry_impact' && item?.visibility !== 'unpublished' && item?.visibility !== 'leaders_only' && item?.approved_for_aggregate !== false) {
+        const isTestimony = item?.record_type === 'testimony';
+        await sendMinistryNotification({
+          title: isTestimony
+            ? `New Testimony: ${String(item?.title || item?.location || 'CTGM')}`
+            : `Mission Report: ${String(item?.title || item?.location || 'CTGM')}`,
+          body: String(item?.description || `${item?.location || ''} · ${item?.count || 1} recorded`).slice(0, 180),
+          category: 'announcements',
+          targetUrl: '/ministry?tab=impact',
+          audience: 'all',
+          senderId: actorUuid,
+          senderName: auth.profile.full_name,
+          dedupeKey: `impact-${itemId}`,
         }).catch(() => undefined);
       }
     }

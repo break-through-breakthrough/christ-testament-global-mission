@@ -46,6 +46,7 @@ export function StudioEventsAttendanceScriptures({
     description: '',
     theme: '',
     event_date: new Date().toISOString().slice(0, 10),
+    end_date: '',
     start_time: '',
     end_time: '',
     venue: '',
@@ -357,6 +358,7 @@ export function StudioEventsAttendanceScriptures({
       e.preventDefault();
       const payload = {
         ...evForm,
+        end_date: evForm.end_date || null,
         participating_ministers: evForm.participating_ministers
           .split(',')
           .map((s) => s.trim())
@@ -403,7 +405,14 @@ export function StudioEventsAttendanceScriptures({
           <input type="text" required placeholder="Event Title" value={evForm.title} onChange={(e) => setEvForm({ ...evForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <input type="text" placeholder="Event Theme" value={evForm.theme} onChange={(e) => setEvForm({ ...evForm, theme: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
-            <input type="date" required value={evForm.event_date} onChange={(e) => setEvForm({ ...evForm, event_date: e.target.value })} className="px-3 py-2 rounded border ctgm-surface font-mono-data" />
+            <div>
+              <label className="block text-[11px] ctgm-muted mb-0.5">Start Date (EAT)</label>
+              <input type="date" required value={evForm.event_date} onChange={(e) => setEvForm({ ...evForm, event_date: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface font-mono-data" />
+            </div>
+            <div>
+              <label className="block text-[11px] ctgm-muted mb-0.5">End Date (optional, multi-day)</label>
+              <input type="date" value={evForm.end_date} onChange={(e) => setEvForm({ ...evForm, end_date: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface font-mono-data" />
+            </div>
             <input type="text" placeholder="Starting Time" value={evForm.start_time} onChange={(e) => setEvForm({ ...evForm, start_time: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
             <input type="text" placeholder="Ending Time" value={evForm.end_time} onChange={(e) => setEvForm({ ...evForm, end_time: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
             <input type="text" required placeholder="Venue" value={evForm.venue} onChange={(e) => setEvForm({ ...evForm, venue: e.target.value })} className="px-3 py-2 rounded border ctgm-surface" />
@@ -509,6 +518,7 @@ export function StudioEventsAttendanceScriptures({
                           description: ev.description || '',
                           theme: ev.theme || '',
                           event_date: ev.event_date,
+                          end_date: ev.end_date || '',
                           start_time: ev.start_time || '',
                           end_time: ev.end_time || '',
                           venue: ev.venue,

@@ -67,25 +67,35 @@ export async function GET(request: Request) {
       });
     }
 
-    const notifications = profile
-      ? await dbQuery(
-          `select id, title, body, category, target_url, audience, recipient_user_id, sender_name, created_at
-           from public.notifications
-           where audience = 'all'
-              or audience = 'members'
-              or ($1::boolean and audience = 'leaders')
-              or (audience = 'individual' and recipient_user_id = $2::uuid)
-           order by created_at desc
-           limit 40`,
+    const notifications = profile && actorUuid
+      ? await dbQuery<{ id: string; is_read: boolean } & Record<string, unknown>>(
+          `select n.id, n.title, n.body, n.category, n.target_url, n.audience,
+                  n.recipient_user_id, n.sender_name, n.thumbnail_url, n.cta_label,
+                  n.source_table, n.source_id, n.is_important, n.created_at,
+                  (nr.notification_id is not null) as is_read
+           from public.notifications n
+           left join public.notification_reads nr
+             on nr.notification_id = n.id and nr.user_id = $2::uuid
+           where n.audience = 'all'
+              or n.audience = 'members'
+              or ($1::boolean and n.audience = 'leaders')
+              or (n.audience = 'individual' and n.recipient_user_id = $2::uuid)
+           order by n.created_at desc
+           limit 60`,
           [isLeader, actorUuid]
         )
-      : await dbQuery(
-          `select id, title, body, category, target_url, audience, sender_name, created_at
+      : await dbQuery<{ id: string; is_read?: boolean } & Record<string, unknown>>(
+          `select id, title, body, category, target_url, audience, sender_name,
+                  thumbnail_url, cta_label, source_table, source_id, is_important, created_at
            from public.notifications
            where audience = 'all'
            order by created_at desc
-           limit 20`
+           limit 40`
         );
+
+    const unreadCount = profile && actorUuid
+      ? notifications.filter((n) => !n.is_read).length
+      : 0;
 
     let subCount = 0;
     if (actorUuid) {
@@ -102,6 +112,7 @@ export async function GET(request: Request) {
       notificationsEnabled: profile?.notifications_enabled ?? true,
       preferences: mergePreferences(profile?.notification_preferences),
       notifications,
+      unreadCount,
     });
   } catch (err) {
     return NextResponse.json(
@@ -198,6 +209,42 @@ export async function POST(request: Request) {
       );
 
       return NextResponse.json({ ok: true, preferences: prefs, notificationsEnabled: enabled });
+    }
+
+    if (action === 'mark_read') {
+      if (!profile || !actorUuid) {
+        return NextResponse.json({ error: 'Please sign in to mark notifications read.' }, { status: 401 });
+      }
+      const notificationId = String(body.notificationId || '').trim();
+      if (!notificationId) {
+        return NextResponse.json({ error: 'notificationId is required.' }, { status: 400 });
+      }
+      await dbQuery(
+        `insert into public.notification_reads (user_id, notification_id, read_at)
+         values ($1::uuid, $2::uuid, now())
+         on conflict (user_id, notification_id) do nothing`,
+        [actorUuid, notificationId]
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'mark_all_read') {
+      if (!profile || !actorUuid) {
+        return NextResponse.json({ error: 'Please sign in to mark notifications read.' }, { status: 401 });
+      }
+      const isLeader = isLeadershipRole(profile.role);
+      await dbQuery(
+        `insert into public.notification_reads (user_id, notification_id, read_at)
+         select $1::uuid, n.id, now()
+         from public.notifications n
+         where n.audience = 'all'
+            or n.audience = 'members'
+            or ($2::boolean and n.audience = 'leaders')
+            or (n.audience = 'individual' and n.recipient_user_id = $1::uuid)
+         on conflict (user_id, notification_id) do nothing`,
+        [actorUuid, isLeader]
+      );
+      return NextResponse.json({ ok: true });
     }
 
     if (action === 'send') {

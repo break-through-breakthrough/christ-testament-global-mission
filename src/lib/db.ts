@@ -372,6 +372,18 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.media_gallery add column if not exists file_bytes bigint`,
   `alter table public.media_gallery add column if not exists format text`,
   `alter table public.media_gallery add column if not exists video_variants jsonb not null default '{}'::jsonb`,
+  `alter table public.events add column if not exists end_date date`,
+  `alter table public.notifications add column if not exists thumbnail_url text`,
+  `alter table public.notifications add column if not exists source_table text`,
+  `alter table public.notifications add column if not exists source_id text`,
+  `alter table public.notifications add column if not exists cta_label text`,
+  `alter table public.notifications add column if not exists is_important boolean not null default false`,
+  `create table if not exists public.notification_reads (
+    user_id uuid not null references public.user_profiles(id) on delete cascade,
+    notification_id uuid not null references public.notifications(id) on delete cascade,
+    read_at timestamptz not null default now(),
+    primary key (user_id, notification_id)
+  )`,
   `alter table public.media_gallery add column if not exists allow_share boolean not null default true`,
   `alter table public.media_gallery add column if not exists custom_slug text`,
   `alter table public.media_albums add column if not exists custom_slug text`,
@@ -565,6 +577,8 @@ export async function ensureDbSchema(): Promise<void> {
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'allow_download')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'allow_share')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'custom_slug')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'events' and column_name = 'end_date')
+          and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'notification_reads')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'session_version')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'media_slug_history')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'password_reset_tokens')

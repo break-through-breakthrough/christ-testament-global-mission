@@ -185,6 +185,7 @@ export interface EventItem {
   description?: string | null;
   theme?: string | null;
   event_date: string;
+  end_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
   venue: string;

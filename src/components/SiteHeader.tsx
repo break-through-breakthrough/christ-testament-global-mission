@@ -9,6 +9,7 @@ import { usePortal } from './PortalContext';
 import { canAccessStudio } from '@/lib/permissions';
 import { AuthDialog } from './AuthDialog';
 import { GlobalSearchModal } from './GlobalSearchModal';
+import { NotificationBell } from './NotificationBell';
 
 const NAV_LINKS = [
   { href: '/', label: 'Home' },
@@ -94,6 +95,8 @@ export function SiteHeader() {
             >
               <Search className="w-4 h-4" />
             </button>
+
+            <NotificationBell />
 
             <Link
               href="/studio"
