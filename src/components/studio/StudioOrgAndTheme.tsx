@@ -75,6 +75,7 @@ export function StudioOrgAndSecurity({
           official_contact_phone: orgForm.official_contact_phone,
           physical_location: orgForm.physical_location,
           social_links: orgForm.social_links,
+          app_config: orgForm.app_config || {},
         },
       }),
     });
@@ -244,6 +245,71 @@ export function StudioOrgAndSecurity({
           <div>
             <label className="block font-medium mb-1">Official WhatsApp Channel URL</label>
             <input type="url" value={orgForm.social_links.whatsapp_channel} onChange={(e) => setOrgForm({ ...orgForm, social_links: { ...orgForm.social_links, whatsapp_channel: e.target.value } })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+          </div>
+        </div>
+
+        <div className="pt-4 border-t space-y-3 text-xs" style={{ borderColor: 'var(--ctgm-border)' }}>
+          <div className="font-semibold text-sm">Mobile App Name &amp; Installation Links</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-medium mb-1">Official App Name</label>
+              <input
+                type="text"
+                value={orgForm.app_config?.app_name ?? 'Christ Testament Global Mission App'}
+                onChange={(e) =>
+                  setOrgForm({
+                    ...orgForm,
+                    app_config: { ...(orgForm.app_config || {}), app_name: e.target.value },
+                  })
+                }
+                className="w-full px-3 py-2 rounded border ctgm-surface"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Android App Download Link (APK / Store)</label>
+              <input
+                type="url"
+                value={
+                  orgForm.app_config?.android_app_url ??
+                  'https://drive.google.com/file/d/1UDBJTr0KzxK5VBpxb1TZZi3F4EqIRQSF/view?usp=drivesdk'
+                }
+                onChange={(e) =>
+                  setOrgForm({
+                    ...orgForm,
+                    app_config: { ...(orgForm.app_config || {}), android_app_url: e.target.value },
+                  })
+                }
+                className="w-full px-3 py-2 rounded border ctgm-surface font-mono-data"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">iOS App Store / TestFlight Link (optional)</label>
+              <input
+                type="url"
+                placeholder="https://apps.apple.com/..."
+                value={orgForm.app_config?.ios_app_url ?? ''}
+                onChange={(e) =>
+                  setOrgForm({
+                    ...orgForm,
+                    app_config: { ...(orgForm.app_config || {}), ios_app_url: e.target.value },
+                  })
+                }
+                className="w-full px-3 py-2 rounded border ctgm-surface font-mono-data"
+              />
+            </div>
+            <label className="flex items-center gap-2 self-end pb-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={orgForm.app_config?.website_fallback_enabled !== false}
+                onChange={(e) =>
+                  setOrgForm({
+                    ...orgForm,
+                    app_config: { ...(orgForm.app_config || {}), website_fallback_enabled: e.target.checked },
+                  })
+                }
+              />
+              <span>Allow &ldquo;Continue on Website&rdquo; fallback</span>
+            </label>
           </div>
         </div>
 

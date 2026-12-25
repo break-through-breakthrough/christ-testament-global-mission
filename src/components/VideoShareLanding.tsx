@@ -17,6 +17,7 @@ import { SiteHeader } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 import { Breadcrumbs } from './Breadcrumbs';
 import { ShareSheet } from './ShareSheet';
+import { SmartAppBanner } from './SmartAppBanner';
 import { ProtectedDownloadLink } from './ProtectedDownloadLink';
 import { AuthDialog } from './AuthDialog';
 import { usePortal } from './PortalContext';
@@ -127,6 +128,13 @@ export function VideoShareLanding({
           backHref="/media?tab=videos"
           backLabel="Media Library"
         />
+
+        {item && (
+          <SmartAppBanner
+            contentPath={`/media/video/${encodeURIComponent(item.custom_slug || item.id)}`}
+            contentTitle={item.title}
+          />
+        )}
 
         {initialStatus === 'not_found' || !item ? (
           <div className="ctgm-surface border rounded-lg p-8 text-center space-y-4">

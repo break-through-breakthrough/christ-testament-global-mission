@@ -18,6 +18,7 @@ import { SiteHeader } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 import { Breadcrumbs } from './Breadcrumbs';
 import { ShareSheet } from './ShareSheet';
+import { SmartAppBanner } from './SmartAppBanner';
 import { ProtectedDownloadLink } from './ProtectedDownloadLink';
 import { AuthDialog } from './AuthDialog';
 import { usePortal } from './PortalContext';
@@ -79,6 +80,13 @@ export function AlbumShareView({
           backHref="/media?tab=albums"
           backLabel="All Albums"
         />
+
+        {album && (
+          <SmartAppBanner
+            contentPath={`/media/album/${encodeURIComponent(album.custom_slug || album.id)}`}
+            contentTitle={album.title}
+          />
+        )}
 
         {initialStatus === 'not_found' || !album ? (
           <div className="ctgm-surface border rounded-lg p-8 text-center space-y-4">

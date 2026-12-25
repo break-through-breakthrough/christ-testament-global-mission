@@ -119,6 +119,13 @@ export interface MpesaConfig {
   other_methods: string;
 }
 
+export interface AppDistributionConfig {
+  app_name: string;
+  android_app_url: string;
+  ios_app_url: string;
+  website_fallback_enabled: boolean;
+}
+
 export interface OrganizationSettings {
   id: number;
   name: string;
@@ -146,6 +153,7 @@ export interface OrganizationSettings {
   mpesa_config: MpesaConfig;
   theme_config: ThemeConfig;
   section_visibility?: Partial<SectionVisibilityConfig> | null;
+  app_config?: Partial<AppDistributionConfig> | null;
 }
 
 export interface ScriptureItem {

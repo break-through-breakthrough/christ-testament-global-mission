@@ -1,4 +1,8 @@
 export const CTGM_DEFAULT_BASE_URL = 'https://christ-testament-global-mission-4li.vercel.app';
+export const CTGM_APP_NAME = 'Christ Testament Global Mission App';
+export const CTGM_ANDROID_PACKAGE = 'org.ctgm.ministry';
+export const CTGM_DEFAULT_ANDROID_APP_URL =
+  'https://drive.google.com/file/d/1UDBJTr0KzxK5VBpxb1TZZi3F4EqIRQSF/view?usp=drivesdk';
 
 export type ShareEntityKind = 'video' | 'photo' | 'album' | 'sermon';
 

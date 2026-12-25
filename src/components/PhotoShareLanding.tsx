@@ -7,6 +7,7 @@ import { SiteFooter } from './SiteFooter';
 import { Breadcrumbs } from './Breadcrumbs';
 import { AuthDialog } from './AuthDialog';
 import { ShareSheet } from './ShareSheet';
+import { SmartAppBanner } from './SmartAppBanner';
 import { ProtectedDownloadLink } from './ProtectedDownloadLink';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { buildMediaShareUrl } from '@/lib/site-config';
@@ -46,6 +47,13 @@ export function PhotoShareLanding({
           backHref="/media"
           backLabel="Back to Media"
         />
+
+        {item && (
+          <SmartAppBanner
+            contentPath={`/media/photo/${encodeURIComponent(item.custom_slug || item.id)}`}
+            contentTitle={item.title}
+          />
+        )}
 
         {initialStatus === 'not_found' || !item ? (
           <div className="ctgm-surface border rounded-lg p-10 text-center space-y-2">

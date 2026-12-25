@@ -52,6 +52,12 @@ export const DEFAULT_ORGANIZATION_PLACEHOLDER: OrganizationSettings = {
     treasurer_number_approved_public: false,
     other_methods: '',
   },
+  app_config: {
+    app_name: 'Christ Testament Global Mission App',
+    android_app_url: 'https://drive.google.com/file/d/1UDBJTr0KzxK5VBpxb1TZZi3F4EqIRQSF/view?usp=drivesdk',
+    ios_app_url: '',
+    website_fallback_enabled: true,
+  },
   theme_config: {
     mode: 'light',
     primary: '#1E293B',

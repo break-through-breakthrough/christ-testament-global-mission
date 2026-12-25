@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Download, Smartphone, WifiOff, X } from 'lucide-react';
+import { DEFERRED_DEEP_LINK_KEY } from './SmartAppBanner';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -11,6 +13,7 @@ interface BeforeInstallPromptEvent extends Event {
 const DISMISS_KEY = 'ctgm_pwa_prompt_dismissed_until';
 
 export function PwaManager() {
+  const router = useRouter();
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showBanner, setShowBanner] = useState(false);
   const [isIos, setIsIos] = useState(false);
@@ -28,6 +31,23 @@ export function PwaManager() {
       window.matchMedia?.('(display-mode: standalone)').matches ||
       (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
     setIsStandalone(standalone);
+
+    // Deferred deep-link recovery on first launch inside the installed standalone app
+    if (standalone && window.location.pathname === '/') {
+      try {
+        const raw = localStorage.getItem(DEFERRED_DEEP_LINK_KEY);
+        if (raw) {
+          localStorage.removeItem(DEFERRED_DEEP_LINK_KEY);
+          const parsed = JSON.parse(raw) as { path?: string; savedAt?: number };
+          const isFresh = parsed.savedAt && Date.now() - parsed.savedAt < 7 * 24 * 60 * 60 * 1000;
+          if (isFresh && parsed.path && parsed.path.startsWith('/') && parsed.path !== '/') {
+            router.replace(parsed.path);
+          }
+        }
+      } catch {
+        // ignore storage parse errors
+      }
+    }
 
     const ua = window.navigator.userAgent.toLowerCase();
     const iosDevice = /iphone|ipad|ipod/.test(ua) && !standalone;

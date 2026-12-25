@@ -4,6 +4,7 @@ import { permanentRedirect } from 'next/navigation';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
+import { SmartAppBanner } from '@/components/SmartAppBanner';
 import { getSermonWithAccess } from '@/lib/media-server';
 import { buildMediaSharePath, buildMediaShareUrl, toAbsoluteHttpsUrl } from '@/lib/site-config';
 
@@ -77,6 +78,13 @@ export default async function SermonSharePage({
           backHref="/sermons"
           backLabel="Back to Sermons"
         />
+
+        {resolved.sermon && (
+          <SmartAppBanner
+            contentPath={buildMediaSharePath('sermon', resolved.sermon.custom_slug || resolved.sermon.id)}
+            contentTitle={resolved.sermon.title}
+          />
+        )}
 
         {!resolved.canView || !resolved.sermon ? (
           <div className="ctgm-surface border rounded-lg p-10 text-center space-y-2">

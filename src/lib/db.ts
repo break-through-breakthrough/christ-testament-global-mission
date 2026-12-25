@@ -373,6 +373,7 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.media_gallery add column if not exists format text`,
   `alter table public.media_gallery add column if not exists video_variants jsonb not null default '{}'::jsonb`,
   `alter table public.events add column if not exists end_date date`,
+  `alter table public.organization_settings add column if not exists app_config jsonb default '{}'::jsonb`,
   `alter table public.notifications add column if not exists thumbnail_url text`,
   `alter table public.notifications add column if not exists source_table text`,
   `alter table public.notifications add column if not exists source_id text`,

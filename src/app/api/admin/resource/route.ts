@@ -48,6 +48,7 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'mpesa_config',
     'theme_config',
     'section_visibility',
+    'app_config',
     'updated_at',
   ]),
   scriptures: new Set([
@@ -201,6 +202,7 @@ const JSONB_COLUMNS = new Set([
   'mpesa_config',
   'theme_config',
   'section_visibility',
+  'app_config',
   'prayer_points',
   'participating_ministers',
   'additional_photos',
