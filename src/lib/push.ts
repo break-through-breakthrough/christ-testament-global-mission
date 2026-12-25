@@ -88,6 +88,7 @@ export async function sendMinistryNotification(params: {
   senderId?: string | null;
   senderName?: string | null;
   dedupeKey?: string | null;
+  thumbnailUrl?: string | null;
 }): Promise<{ ok: boolean; notificationId?: string; deliveredCount: number; skippedDuplicate?: boolean }> {
   if (!isDatabaseConfigured()) {
     return { ok: false, deliveredCount: 0 };
@@ -110,8 +111,8 @@ export async function sendMinistryNotification(params: {
 
   const inserted = await dbQueryOne<{ id: string }>(
     `insert into public.notifications
-       (title, body, category, target_url, audience, recipient_user_id, sender_id, sender_name, dedupe_key)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       (title, body, category, target_url, audience, recipient_user_id, sender_id, sender_name, dedupe_key, thumbnail_url)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      on conflict (dedupe_key) where dedupe_key is not null do nothing
      returning id`,
     [
@@ -124,6 +125,7 @@ export async function sendMinistryNotification(params: {
       params.senderId || null,
       params.senderName || 'CTGM Ministry',
       dedupeKey,
+      params.thumbnailUrl || null,
     ]
   );
 

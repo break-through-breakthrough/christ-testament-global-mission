@@ -8,6 +8,7 @@ import { SiteFooter } from '@/components/SiteFooter';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { usePortal } from '@/components/PortalContext';
 import { CommentsSection } from '@/components/CommentsSection';
+import { DailyPostCard } from '@/components/DailyPostCard';
 
 export default function SermonsPage() {
   const { sermons, updates, organization, user } = usePortal();
@@ -202,14 +203,7 @@ export default function SermonsPage() {
           <section className="space-y-6">
             {updates.length > 0 ? (
               updates.map((u) => (
-                <article key={u.id} className="ctgm-surface border rounded p-6 space-y-3">
-                  <div className="text-xs uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-                    {u.category} · {new Date(u.publish_at).toLocaleDateString()}
-                  </div>
-                  <h2 className="font-serif-editorial text-2xl font-semibold">{u.title}</h2>
-                  <p className="text-sm leading-relaxed whitespace-pre-line">{u.body}</p>
-                  <CommentsSection targetType="update" targetId={u.id} />
-                </article>
+                <DailyPostCard key={u.id} post={u} showComments />
               ))
             ) : (
               <div className="ctgm-surface border rounded p-8 text-center text-sm ctgm-muted">

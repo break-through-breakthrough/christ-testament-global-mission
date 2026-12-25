@@ -374,6 +374,37 @@ const BOOTSTRAP_STATEMENTS: string[] = [
   `alter table public.media_gallery add column if not exists video_variants jsonb not null default '{}'::jsonb`,
   `alter table public.events add column if not exists end_date date`,
   `alter table public.organization_settings add column if not exists app_config jsonb default '{}'::jsonb`,
+  `create table if not exists public.ctgm_documents (
+    id uuid primary key default gen_random_uuid(),
+    section text not null check (section in (
+      'finance', 'events', 'projects', 'attendance', 'departments',
+      'leaders', 'sermons', 'media', 'impact', 'organization', 'minutes', 'administration'
+    )),
+    record_id text,
+    title text not null,
+    description text,
+    reporting_period text,
+    file_name text not null,
+    file_ext text not null,
+    mime_type text,
+    file_bytes bigint,
+    file_url text not null,
+    cloudinary_public_id text,
+    resource_type text not null default 'raw',
+    visibility text not null default 'leaders_only',
+    uploaded_by uuid,
+    uploader_name text,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
+  `alter table public.updates add column if not exists media_mode text not null default 'text'`,
+  `alter table public.updates add column if not exists photos jsonb not null default '[]'::jsonb`,
+  `alter table public.updates add column if not exists video_url text`,
+  `alter table public.updates add column if not exists thumbnail_url text`,
+  `alter table public.updates add column if not exists bible_reference text`,
+  `alter table public.updates add column if not exists allow_comments boolean not null default true`,
+  `alter table public.updates add column if not exists share_count integer not null default 0`,
+  `alter table public.updates add column if not exists custom_slug text`,
   `alter table public.notifications add column if not exists thumbnail_url text`,
   `alter table public.notifications add column if not exists source_table text`,
   `alter table public.notifications add column if not exists source_id text`,
@@ -580,6 +611,8 @@ export async function ensureDbSchema(): Promise<void> {
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'media_gallery' and column_name = 'custom_slug')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'events' and column_name = 'end_date')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'notification_reads')
+          and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'ctgm_documents')
+          and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'updates' and column_name = 'video_url')
           and exists(select 1 from information_schema.columns where table_schema = 'public' and table_name = 'user_profiles' and column_name = 'session_version')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'media_slug_history')
           and exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'password_reset_tokens')

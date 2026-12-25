@@ -114,16 +114,21 @@ export default function UpdatesPage() {
     }
 
     for (const u of updates) {
+      const firstPhoto = Array.isArray(u.photos) && u.photos.length > 0 ? u.photos[0] : null;
+      const thumb =
+        optimizeCloudinaryUrl(u.thumbnail_url, { width: 480 }) ||
+        (firstPhoto ? optimizeCloudinaryUrl(firstPhoto, { width: 480 }) : null) ||
+        (u.video_url ? getCloudinaryVideoThumbnailUrl(u.video_url, 480) : null);
       list.push({
         id: `announcement-${u.id}`,
         kind: 'announcements',
-        categoryLabel: u.category || 'Announcement',
+        categoryLabel: u.category || 'Daily Post',
         title: u.title,
         description: u.body,
         dateIso: u.publish_at,
-        thumbnail: null,
-        href: '/updates',
-        ctaLabel: 'Read Announcement',
+        thumbnail: thumb,
+        href: `/updates/${encodeURIComponent(u.custom_slug || u.id)}`,
+        ctaLabel: 'Open Post',
       });
     }
 

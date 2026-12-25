@@ -6,6 +6,7 @@ import { ArrowRight, BookOpen, Calendar, HeartHandshake, Users, Video, Image as 
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { AuthDialog } from '@/components/AuthDialog';
+import { DailyPostCard } from '@/components/DailyPostCard';
 import { usePortal } from '@/components/PortalContext';
 import { formatKES } from '@/lib/defaults';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
@@ -279,19 +280,13 @@ export default function HomePage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-serif-editorial text-2xl font-semibold">Ministry Updates</h2>
-                <Link href="/sermons" className="text-xs font-semibold hover:underline">All Updates</Link>
+                <h2 className="font-serif-editorial text-2xl font-semibold">Daily Posts &amp; Updates</h2>
+                <Link href="/updates" className="text-xs font-semibold hover:underline">All Updates</Link>
               </div>
               {updates.length > 0 ? (
-                <div className="space-y-3">
+                <div className="space-y-4">
                   {updates.slice(0, 3).map((u) => (
-                    <div key={u.id} className="ctgm-surface border rounded p-4 space-y-1">
-                      <div className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: 'var(--ctgm-secondary)' }}>
-                        {u.category}
-                      </div>
-                      <h3 className="font-semibold text-sm">{u.title}</h3>
-                      <p className="text-xs ctgm-muted line-clamp-2">{u.body}</p>
-                    </div>
+                    <DailyPostCard key={u.id} post={u} compact />
                   ))}
                 </div>
               ) : (

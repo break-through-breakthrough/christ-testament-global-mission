@@ -6,11 +6,13 @@ import {
 } from '@/lib/cloudinary';
 import { hasPermission, isLeadershipRole } from '@/lib/permissions';
 
-const ALLOWED_BUCKETS = new Set(['logos', 'event-posters', 'media-gallery', 'avatars']);
+const ALLOWED_BUCKETS = new Set(['logos', 'event-posters', 'media-gallery', 'avatars', 'documents', 'daily-posts']);
 const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
 const ALLOWED_VIDEO_EXT = /\.(mp4|mov|webm|m4v|3gp)$/i;
-const MAX_IMAGE_BYTES = 6 * 1024 * 1024; // 6 MB photo limit
-const MAX_VIDEO_BYTES = 150 * 1024 * 1024; // 150 MB direct-to-Cloudinary video limit (Free Cloudinary plan cap is 100 MB)
+const ALLOWED_DOC_EXT = /\.(pdf|docx?|xlsx?|pptx?|csv|txt)$/i;
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const MAX_DOC_BYTES = 20 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 150 * 1024 * 1024;
 
 export async function POST(request: Request) {
   if (!isCloudinaryConfigured()) {
@@ -47,23 +49,38 @@ export async function POST(request: Request) {
       hasPermission(profile, 'leaders.manage') ||
       hasPermission(profile, 'projects.manage') ||
       hasPermission(profile, 'org.manage') ||
-      hasPermission(profile, 'finance.manage');
+      hasPermission(profile, 'finance.manage') ||
+      hasPermission(profile, 'updates.manage') ||
+      hasPermission(profile, 'sermons.manage') ||
+      hasPermission(profile, 'minutes.manage') ||
+      hasPermission(profile, 'attendance.manage') ||
+      hasPermission(profile, 'departments.manage') ||
+      hasPermission(profile, 'users.manage');
 
     if (bucket !== 'avatars' && !canUploadNonAvatar) {
       return NextResponse.json({ error: 'Leadership or media upload permission is required.' }, { status: 403 });
     }
 
     const isVideo =
-      bucket === 'media-gallery' &&
+      (bucket === 'media-gallery' || bucket === 'daily-posts') &&
       (mimeType.startsWith('video/') || ALLOWED_VIDEO_EXT.test(fileName));
+    const isDoc =
+      bucket === 'documents' &&
+      (ALLOWED_DOC_EXT.test(fileName) ||
+        mimeType === 'application/pdf' ||
+        mimeType.includes('word') ||
+        mimeType.includes('excel') ||
+        mimeType.includes('spreadsheet') ||
+        mimeType.includes('powerpoint') ||
+        mimeType.includes('presentation'));
     const isImage =
       mimeType.startsWith('image/') || ALLOWED_IMAGE_EXT.test(fileName);
 
-    if (!isImage && !isVideo) {
+    if (!isImage && !isVideo && !isDoc) {
       return NextResponse.json(
         {
           error:
-            'Unsupported format. Photos must be JPG, JPEG, PNG, or WebP; videos must be MP4, MOV, or WebM.',
+            'Unsupported format. Photos: JPG, JPEG, PNG, WebP; Videos: MP4, MOV, WebM; Documents: PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX.',
         },
         { status: 400 }
       );
@@ -72,17 +89,21 @@ export async function POST(request: Request) {
     if (isImage && fileSize > MAX_IMAGE_BYTES) {
       return NextResponse.json({ error: 'Photograph exceeds the 6 MB maximum upload limit.' }, { status: 400 });
     }
+    if (isDoc && fileSize > MAX_DOC_BYTES) {
+      return NextResponse.json({ error: 'Document exceeds the 20 MB maximum upload limit.' }, { status: 400 });
+    }
     if (isVideo && fileSize > MAX_VIDEO_BYTES) {
       return NextResponse.json({ error: 'Video exceeds the 150 MB direct upload limit.' }, { status: 400 });
     }
 
+    const resourceType: 'image' | 'video' | 'raw' = isDoc ? 'raw' : isVideo ? 'video' : 'image';
     const signed = createDirectCloudinaryUploadSignature({
       folder: bucket,
-      resourceType: isVideo ? 'video' : 'image',
+      resourceType,
     });
 
     return NextResponse.json({
-      resourceType: isVideo ? 'video' : 'image',
+      resourceType,
       ...signed,
     });
   } catch (err) {

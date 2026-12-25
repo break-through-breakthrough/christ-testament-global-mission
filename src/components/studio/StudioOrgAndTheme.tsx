@@ -8,6 +8,7 @@ import { MinistryLogo } from '@/components/MinistryLogo';
 import { DEFAULT_ORGANIZATION_PLACEHOLDER } from '@/lib/defaults';
 import { hasPermission } from '@/lib/permissions';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
+import { DocumentAttachmentsPanel } from './DocumentAttachmentsPanel';
 import type { OrganizationSettings, ThemeConfig } from '@/lib/types';
 
 export function StudioOrgAndSecurity({
@@ -127,6 +128,7 @@ export function StudioOrgAndSecurity({
 
   if (section === 'org') {
     return (
+      <div className="space-y-6">
       <form onSubmit={saveOrganization} className="ctgm-surface border rounded p-6 space-y-6">
         <h2 className="font-serif-editorial text-2xl font-semibold">
           Organization Branding, Logo, Vision, Contact & Social Platforms
@@ -317,6 +319,20 @@ export function StudioOrgAndSecurity({
           Save Organization Settings
         </button>
       </form>
+
+      <DocumentAttachmentsPanel
+        section="organization"
+        heading="Organization Constitution, Policies & Official Documents"
+        subtitle="Upload CTGM constitution, policies, guidelines, and official organization documents."
+        onSaved={onSaved}
+      />
+      <DocumentAttachmentsPanel
+        section="departments"
+        heading="Departmental Reports, Plans & Documents"
+        subtitle="Upload departmental plans, schedules, and ministry reports."
+        onSaved={onSaved}
+      />
+      </div>
     );
   }
 

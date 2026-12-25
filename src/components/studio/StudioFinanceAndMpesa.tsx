@@ -8,6 +8,7 @@ import { isFinanceOfficer, canRectifyExisting, hasPermission } from '@/lib/permi
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { exportFinancialExcel, exportFinancialReportPdf } from '@/lib/reports';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
+import { DocumentAttachmentsPanel } from './DocumentAttachmentsPanel';
 import type { FinancialCollection, FinancialExpenditure, MpesaConfig } from '@/lib/types';
 
 export function StudioFinanceMpesaImpact({
@@ -314,6 +315,14 @@ export function StudioFinanceMpesaImpact({
             </div>
           </div>
         </div>
+
+        <DocumentAttachmentsPanel
+          section="finance"
+          showReportingPeriod
+          heading="Financial Report Supporting Documents (Confidential)"
+          subtitle="Attach PDF, Word, Excel, or scanned receipts/reports alongside your financial ledgers. Restricted to Finance Officers and Administrators."
+          onSaved={onSaved}
+        />
       </div>
     );
   }
@@ -727,6 +736,15 @@ export function StudioFinanceMpesaImpact({
             })}
           </div>
         </div>
+
+        <div className="lg:col-span-2">
+          <DocumentAttachmentsPanel
+            section="impact"
+            heading="Souls & Baptisms Supporting Records & Reports"
+            subtitle="Attach salvation follow-up sheets, baptism certificates, or outreach reports."
+            onSaved={onSaved}
+          />
+        </div>
       </div>
     );
   }
@@ -771,6 +789,16 @@ export function StudioFinanceMpesaImpact({
             <Download className="w-4 h-4" /> Export Financial Workbook (Excel)
           </button>
         </div>
+      )}
+
+      {canFinance && (
+        <DocumentAttachmentsPanel
+          section="finance"
+          showReportingPeriod
+          heading="Uploaded Financial Report Supporting Documents"
+          subtitle="Preview, download, replace, or remove financial report attachments."
+          onSaved={onSaved}
+        />
       )}
     </div>
   );

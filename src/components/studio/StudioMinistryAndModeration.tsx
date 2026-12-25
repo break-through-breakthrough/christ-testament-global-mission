@@ -7,6 +7,9 @@ import { hasPermission, canRectifyExisting } from '@/lib/permissions';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
 import { StudioUsersManager } from './StudioUsersManager';
+import { DocumentAttachmentsPanel } from './DocumentAttachmentsPanel';
+import { uploadMediaDirectToCloudinary } from '@/lib/upload-client';
+import { getCloudinaryVideoThumbnailUrl } from '@/lib/cloudinary-url';
 
 export function StudioMinistryModeration({
   section,
@@ -64,16 +67,24 @@ export function StudioMinistryModeration({
   const [prjForm, setPrjForm] = useState(emptyProject);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
 
-  // Updates
-  const [updForm, setUpdForm] = useState({
+  // Updates / Daily Posts
+  const emptyUpdate = {
     title: '',
-    category: 'Ministry announcement',
+    category: 'Daily Post',
     body: '',
     status: 'published',
     publish_at: new Date().toISOString().slice(0, 16),
     author_name: user?.full_name || '',
-  });
+    media_mode: 'text' as 'text' | 'photo' | 'video' | 'gallery',
+    photos: [] as string[],
+    video_url: '',
+    thumbnail_url: '',
+    bible_reference: '',
+    allow_comments: true,
+  };
+  const [updForm, setUpdForm] = useState(emptyUpdate);
   const [editingUpdateId, setEditingUpdateId] = useState<string | null>(null);
+  const [updUploadPct, setUpdUploadPct] = useState<number | null>(null);
 
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
@@ -373,6 +384,13 @@ export function StudioMinistryModeration({
             {savingBulkLeaders ? 'Saving Leaders...' : `Register ${bulkLeaderRows.filter((r) => r.full_name.trim()).length || ''} Leaders Now`}
           </button>
         </form>
+
+        <DocumentAttachmentsPanel
+          section="leaders"
+          heading="Leadership Appointment Letters & Role Documents (Confidential)"
+          subtitle="Upload appointment letters, ordination certificates, and role documents."
+          onSaved={onSaved}
+        />
       </div>
     );
   }
@@ -521,6 +539,16 @@ export function StudioMinistryModeration({
             </div>
           ))}
         </div>
+
+        <div className="lg:col-span-2">
+          <DocumentAttachmentsPanel
+            section="projects"
+            recordId={editingProjectId}
+            heading="Project Proposals, Plans, Budgets & Completion Reports"
+            subtitle="Attach project proposals, engineering plans, budgets, and progress/completion reports."
+            onSaved={onSaved}
+          />
+        </div>
       </div>
     );
   }
@@ -539,26 +567,26 @@ export function StudioMinistryModeration({
                 body: JSON.stringify({ table: 'updates', id: editingUpdateId, payload: updForm }),
               });
               if (res.ok) {
-                setUpdForm({ ...updForm, title: '', body: '' });
+                setUpdForm(emptyUpdate);
                 setEditingUpdateId(null);
                 await refresh();
-                onSaved(editingUpdateId ? 'Ministry update updated.' : 'Ministry update saved.');
+                onSaved(editingUpdateId ? 'Daily post updated.' : 'Daily post saved.');
               } else {
-                await reportError(res, 'Could not save ministry update.');
+                await reportError(res, 'Could not save daily post.');
               }
             }}
             className="ctgm-surface border rounded p-5 space-y-2.5"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-serif-editorial text-xl font-semibold">
-                {editingUpdateId ? 'Edit Update / Notice' : `Updates & Notices (${updates.length})`}
+                {editingUpdateId ? 'Edit Daily Post / Update' : `Daily Posts & Updates (${updates.length})`}
               </h3>
               {editingUpdateId && (
                 <button
                   type="button"
                   onClick={() => {
                     setEditingUpdateId(null);
-                    setUpdForm({ ...updForm, title: '', body: '' });
+                    setUpdForm(emptyUpdate);
                   }}
                   className="underline cursor-pointer"
                 >
@@ -566,16 +594,164 @@ export function StudioMinistryModeration({
                 </button>
               )}
             </div>
-            <input type="text" required placeholder="Headline" value={updForm.title} onChange={(e) => setUpdForm({ ...updForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-            <select value={updForm.category} onChange={(e) => setUpdForm({ ...updForm, category: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface">
-              <option>Ministry announcement</option><option>Conference</option><option>Evangelism</option><option>Project progress</option><option>Department update</option><option>Prayer announcement</option><option>Important notice</option>
-            </select>
-            <select value={updForm.status} onChange={(e) => setUpdForm({ ...updForm, status: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface">
-              <option value="published">Published</option><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="archived">Archived</option>
-            </select>
-            <textarea rows={3} required placeholder="Announcement content..." value={updForm.body} onChange={(e) => setUpdForm({ ...updForm, body: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
-            <button type="submit" className="w-full py-2 rounded ctgm-btn-primary font-semibold cursor-pointer">
-              {editingUpdateId ? 'Save Update Changes' : 'Save Update'}
+            <input type="text" required placeholder="Post Headline / Title" value={updForm.title} onChange={(e) => setUpdForm({ ...updForm, title: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <select value={updForm.category} onChange={(e) => setUpdForm({ ...updForm, category: e.target.value })} className="px-3 py-2 rounded border ctgm-surface">
+                <option>Daily Post</option><option>Ministry announcement</option><option>Conference</option><option>Evangelism</option><option>Project progress</option><option>Department update</option><option>Prayer announcement</option><option>Important notice</option>
+              </select>
+              <select value={updForm.status} onChange={(e) => setUpdForm({ ...updForm, status: e.target.value })} className="px-3 py-2 rounded border ctgm-surface">
+                <option value="published">Published</option><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="archived">Archived</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                placeholder="Bible Verse Ref (optional, e.g. Psalm 23:1)"
+                value={updForm.bible_reference}
+                onChange={(e) => setUpdForm({ ...updForm, bible_reference: e.target.value })}
+                className="px-3 py-2 rounded border ctgm-surface"
+              />
+              <input
+                type="datetime-local"
+                value={updForm.publish_at}
+                onChange={(e) => setUpdForm({ ...updForm, publish_at: e.target.value })}
+                className="px-3 py-2 rounded border ctgm-surface font-mono-data"
+              />
+            </div>
+            <textarea rows={3} required placeholder="Written message or description..." value={updForm.body} onChange={(e) => setUpdForm({ ...updForm, body: e.target.value })} className="w-full px-3 py-2 rounded border ctgm-surface" />
+
+            <div className="ctgm-surface-alt border rounded p-3 space-y-2.5">
+              <div className="font-semibold">Media Attachment</div>
+              <select
+                value={updForm.media_mode}
+                onChange={(e) => setUpdForm({ ...updForm, media_mode: e.target.value as typeof updForm.media_mode })}
+                className="w-full px-3 py-1.5 rounded border ctgm-surface"
+              >
+                <option value="text">Text Only</option>
+                <option value="photo">Single Photo (JPG, PNG, WebP)</option>
+                <option value="gallery">Photo Gallery (Multiple Photos)</option>
+                <option value="video">Short Video (MP4, MOV, WebM)</option>
+              </select>
+
+              {(updForm.media_mode === 'photo' || updForm.media_mode === 'gallery') && (
+                <div className="space-y-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface font-semibold cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    {updUploadPct !== null
+                      ? `Uploading (${updUploadPct}%)...`
+                      : updForm.media_mode === 'photo'
+                      ? 'Upload / Replace Photo'
+                      : `Add Photos (${updForm.photos.length})`}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      multiple={updForm.media_mode === 'gallery'}
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        e.target.value = '';
+                        if (files.length === 0) return;
+                        setUpdUploadPct(0);
+                        const urls: string[] = [];
+                        for (const f of files) {
+                          const up = await uploadMediaDirectToCloudinary(f, 'daily-posts', (p) => setUpdUploadPct(p));
+                          if (up.ok) urls.push(up.url);
+                          else onSaved(`Error: ${up.error}`);
+                        }
+                        setUpdUploadPct(null);
+                        if (urls.length > 0) {
+                          setUpdForm((prev) => ({
+                            ...prev,
+                            photos: updForm.media_mode === 'photo' ? [urls[0]] : [...prev.photos, ...urls],
+                            thumbnail_url: prev.thumbnail_url || urls[0],
+                          }));
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  {updForm.photos.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {updForm.photos.map((url, i) => (
+                        <div key={url + i} className="relative">
+                          <img src={optimizeCloudinaryUrl(url, { width: 200 })} alt="" className="w-16 h-16 object-cover rounded border" />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUpdForm((prev) => ({
+                                ...prev,
+                                photos: prev.photos.filter((_, idx) => idx !== i),
+                              }))
+                            }
+                            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 text-white text-[10px] cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {updForm.media_mode === 'video' && (
+                <div className="space-y-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border ctgm-surface font-semibold cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    {updUploadPct !== null
+                      ? `Uploading Video (${updUploadPct}%)...`
+                      : updForm.video_url
+                      ? 'Replace Short Video'
+                      : 'Upload Short Video (MP4, MOV, WebM)'}
+                    <input
+                      type="file"
+                      accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!f) return;
+                        setUpdUploadPct(0);
+                        const up = await uploadMediaDirectToCloudinary(f, 'daily-posts', (p) => setUpdUploadPct(p));
+                        setUpdUploadPct(null);
+                        if (up.ok) {
+                          setUpdForm((prev) => ({
+                            ...prev,
+                            video_url: up.url,
+                            thumbnail_url: getCloudinaryVideoThumbnailUrl(up.url),
+                          }));
+                        } else {
+                          onSaved(`Error: ${up.error}`);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  {updForm.video_url && (
+                    <div className="space-y-1">
+                      <video src={updForm.video_url} poster={updForm.thumbnail_url || undefined} controls className="w-full h-36 rounded bg-black" />
+                      <button
+                        type="button"
+                        onClick={() => setUpdForm((prev) => ({ ...prev, video_url: '', thumbnail_url: '' }))}
+                        className="text-red-700 underline cursor-pointer"
+                      >
+                        Remove Video
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={updForm.allow_comments}
+                onChange={(e) => setUpdForm({ ...updForm, allow_comments: e.target.checked })}
+              />
+              <span>Allow member comments &amp; reactions</span>
+            </label>
+
+            <button type="submit" disabled={updUploadPct !== null} className="w-full py-2 rounded ctgm-btn-primary font-semibold cursor-pointer disabled:opacity-50">
+              {editingUpdateId ? 'Save Daily Post Changes' : 'Publish / Save Daily Post'}
             </button>
           </form>
 
@@ -601,6 +777,12 @@ export function StudioMinistryModeration({
                             status: u.status,
                             publish_at: (u.publish_at || new Date().toISOString()).slice(0, 16),
                             author_name: u.author_name || user?.full_name || '',
+                            media_mode: u.media_mode || 'text',
+                            photos: Array.isArray(u.photos) ? u.photos : [],
+                            video_url: u.video_url || '',
+                            thumbnail_url: u.thumbnail_url || '',
+                            bible_reference: u.bible_reference || '',
+                            allow_comments: u.allow_comments !== false,
                           });
                         }}
                         className="underline font-semibold cursor-pointer"

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { usePortal } from '@/components/PortalContext';
 import { CustomShareLinkEditor } from './CustomShareLinkEditor';
+import { DocumentAttachmentsPanel } from './DocumentAttachmentsPanel';
 import {
   buildVideoVariantsForMetadata,
   getCloudinaryVideoThumbnailUrl,
@@ -2037,6 +2038,17 @@ export function StudioMediaManager({ onSaved }: { onSaved: (msg: string) => void
           )}
         </div>
       )}
+
+      <DocumentAttachmentsPanel
+        section={subTab === 'sermons' ? 'sermons' : 'media'}
+        heading={
+          subTab === 'sermons'
+            ? 'Sermon Notes, Study Guides & Supporting Documents'
+            : 'Media Supporting Documents'
+        }
+        subtitle="Upload PDF sermon notes, Bible study guides, or media supporting files."
+        onSaved={onSaved}
+      />
     </div>
   );
 }

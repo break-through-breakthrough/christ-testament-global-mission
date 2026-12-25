@@ -172,7 +172,22 @@ const TABLE_COLUMNS: Record<string, Set<string>> = {
     'video_variants',
     'created_by',
   ]),
-  updates: new Set(['title', 'category', 'body', 'status', 'publish_at', 'author_name', 'created_by']),
+  updates: new Set([
+    'title',
+    'category',
+    'body',
+    'status',
+    'publish_at',
+    'author_name',
+    'media_mode',
+    'photos',
+    'video_url',
+    'thumbnail_url',
+    'bible_reference',
+    'allow_comments',
+    'custom_slug',
+    'created_by',
+  ]),
   ministry_impact: new Set([
     'event_id',
     'record_type',
@@ -318,15 +333,17 @@ export async function POST(request: Request) {
     if (itemId && body.skipPush !== true) {
       if (table === 'updates' && item?.status === 'published') {
         const isPrayer = String(item.category || '').toLowerCase().includes('prayer');
+        const firstPhoto = Array.isArray(item.photos) && item.photos.length > 0 ? String(item.photos[0]) : null;
         await sendMinistryNotification({
-          title: String(item.title || 'Ministry Announcement'),
+          title: String(item.title || 'Daily Post'),
           body: String(item.body || '').slice(0, 180),
           category: isPrayer ? 'prayer_reminders' : 'announcements',
-          targetUrl: '/events',
+          targetUrl: `/updates/${encodeURIComponent(String(item.custom_slug || itemId))}`,
           audience: 'all',
           senderId: actorUuid,
           senderName: auth.profile.full_name,
           dedupeKey: `update-${itemId}`,
+          thumbnailUrl: (item.thumbnail_url ? String(item.thumbnail_url) : firstPhoto) || null,
         }).catch(() => undefined);
       } else if (table === 'events' && item?.status !== 'draft') {
         await sendMinistryNotification({

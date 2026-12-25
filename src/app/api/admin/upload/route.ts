@@ -7,7 +7,7 @@ import {
   uploadBufferToCloudinary,
 } from '@/lib/cloudinary';
 
-const ALLOWED_BUCKETS = new Set(['logos', 'event-posters', 'media-gallery', 'receipts', 'avatars']);
+const ALLOWED_BUCKETS = new Set(['logos', 'event-posters', 'media-gallery', 'receipts', 'avatars', 'documents', 'daily-posts']);
 const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/jpeg',
@@ -19,7 +19,9 @@ const ALLOWED_IMAGE_TYPES = new Set([
 ]);
 const ALLOWED_VIDEO_EXT = /\.(mp4|mov|webm|m4v)$/i;
 const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v']);
-const MAX_BYTES = 6 * 1024 * 1024; // 6 MB limit
+const ALLOWED_DOC_EXT = /\.(pdf|docx?|xlsx?|pptx?|csv|txt)$/i;
+const MAX_IMAGE_OR_MEDIA_BYTES = 6 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
 export async function POST(request: Request) {
   if (!isCloudinaryConfigured()) {
@@ -54,7 +56,13 @@ export async function POST(request: Request) {
       hasPermission(profile, 'leaders.manage') ||
       hasPermission(profile, 'projects.manage') ||
       hasPermission(profile, 'org.manage') ||
-      hasPermission(profile, 'finance.manage');
+      hasPermission(profile, 'finance.manage') ||
+      hasPermission(profile, 'updates.manage') ||
+      hasPermission(profile, 'sermons.manage') ||
+      hasPermission(profile, 'minutes.manage') ||
+      hasPermission(profile, 'attendance.manage') ||
+      hasPermission(profile, 'departments.manage') ||
+      hasPermission(profile, 'users.manage');
 
     if (bucket !== 'avatars' && !canUploadNonAvatar) {
       return NextResponse.json({ error: 'Leadership or authorized upload permission is required.' }, { status: 403 });
@@ -64,23 +72,33 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No file selected.' }, { status: 400 });
     }
 
-    if (file.size > MAX_BYTES) {
-      return NextResponse.json({ error: 'File exceeds the 6 MB maximum upload limit.' }, { status: 400 });
-    }
-
-    const isReceiptPdf =
-      bucket === 'receipts' &&
-      (file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+    const isDocFile =
+      (bucket === 'documents' || bucket === 'receipts') &&
+      (file.type === 'application/pdf' ||
+        file.type.includes('word') ||
+        file.type.includes('excel') ||
+        file.type.includes('spreadsheet') ||
+        file.type.includes('powerpoint') ||
+        file.type.includes('presentation') ||
+        ALLOWED_DOC_EXT.test(file.name));
     const isImage = ALLOWED_IMAGE_TYPES.has(file.type) || ALLOWED_IMAGE_EXT.test(file.name);
     const isVideo =
-      bucket === 'media-gallery' &&
+      (bucket === 'media-gallery' || bucket === 'daily-posts') &&
       (ALLOWED_VIDEO_TYPES.has(file.type) || ALLOWED_VIDEO_EXT.test(file.name));
 
-    if (!isImage && !isReceiptPdf && !isVideo) {
+    const maxAllowed = bucket === 'documents' ? MAX_DOCUMENT_BYTES : MAX_IMAGE_OR_MEDIA_BYTES;
+    if (file.size > maxAllowed) {
+      return NextResponse.json(
+        { error: `File exceeds the ${bucket === 'documents' ? '20 MB' : '6 MB'} upload limit.` },
+        { status: 400 }
+      );
+    }
+
+    if (!isImage && !isDocFile && !isVideo) {
       return NextResponse.json(
         {
           error:
-            'Unsupported file format. Please upload JPG, JPEG, PNG, or WebP images (or PDF for receipts / MP4, WebM, MOV for media gallery videos).',
+            'Unsupported file format. Supported: PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, JPG, JPEG, PNG, WebP, MP4, MOV, WebM.',
         },
         { status: 400 }
       );
@@ -89,8 +107,8 @@ export async function POST(request: Request) {
     const buffer = Buffer.from(await file.arrayBuffer());
     const uploaded = await uploadBufferToCloudinary({
       buffer,
-      fileName: file.name || `upload-${Date.now()}.${isVideo ? 'mp4' : isReceiptPdf ? 'pdf' : 'jpg'}`,
-      mimeType: file.type || (isReceiptPdf ? 'application/pdf' : isVideo ? 'video/mp4' : 'image/jpeg'),
+      fileName: file.name || `upload-${Date.now()}.${isVideo ? 'mp4' : isDocFile ? 'pdf' : 'jpg'}`,
+      mimeType: file.type || (isDocFile ? 'application/octet-stream' : isVideo ? 'video/mp4' : 'image/jpeg'),
       folder: bucket,
     });
 

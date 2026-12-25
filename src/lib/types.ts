@@ -378,6 +378,49 @@ export interface UpdatePost {
   status: 'draft' | 'scheduled' | 'published' | 'archived';
   publish_at: string;
   author_name?: string | null;
+  media_mode?: 'text' | 'photo' | 'video' | 'gallery';
+  photos?: string[];
+  video_url?: string | null;
+  thumbnail_url?: string | null;
+  bible_reference?: string | null;
+  allow_comments?: boolean;
+  share_count?: number;
+  custom_slug?: string | null;
+}
+
+export type DocumentSection =
+  | 'finance'
+  | 'events'
+  | 'projects'
+  | 'attendance'
+  | 'departments'
+  | 'leaders'
+  | 'sermons'
+  | 'media'
+  | 'impact'
+  | 'organization'
+  | 'minutes'
+  | 'administration';
+
+export interface CtgmDocumentItem {
+  id: string;
+  section: DocumentSection;
+  record_id?: string | null;
+  title: string;
+  description?: string | null;
+  reporting_period?: string | null;
+  file_name: string;
+  file_ext: string;
+  mime_type?: string | null;
+  file_bytes?: number | null;
+  file_url: string;
+  cloudinary_public_id?: string | null;
+  resource_type: 'raw' | 'image';
+  visibility: MediaVisibilityStatus;
+  uploaded_by?: string | null;
+  uploader_name?: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface PrayerRequestItem {

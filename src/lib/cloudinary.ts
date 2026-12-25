@@ -77,7 +77,7 @@ export function signCloudinaryParams(
 
 export function createDirectCloudinaryUploadSignature(params: {
   folder: string;
-  resourceType: 'image' | 'video';
+  resourceType: 'image' | 'video' | 'raw';
 }): {
   cloudName: string;
   uploadUrl: string;
@@ -109,7 +109,7 @@ export function createDirectCloudinaryUploadSignature(params: {
 
     if (params.resourceType === 'image') {
       signParams.transformation = CLOUDINARY_IMAGE_INCOMING_TRANSFORMATION;
-    } else {
+    } else if (params.resourceType === 'video') {
       signParams.eager = CLOUDINARY_VIDEO_EAGER_TRANSFORMATIONS;
       signParams.eager_async = 'true';
     }
@@ -158,10 +158,12 @@ export async function uploadBufferToCloudinary(params: {
     );
   }
 
-  const isPdf = params.mimeType === 'application/pdf' || /\.pdf$/i.test(params.fileName);
+  const isRawDoc =
+    params.mimeType === 'application/pdf' ||
+    /\.(pdf|docx?|xlsx?|pptx?|csv|txt)$/i.test(params.fileName);
   const isVideo =
     params.mimeType.startsWith('video/') || /\.(mp4|mov|webm|m4v|avi)$/i.test(params.fileName);
-  const resourceType: 'image' | 'video' | 'raw' = isPdf ? 'raw' : isVideo ? 'video' : 'image';
+  const resourceType: 'image' | 'video' | 'raw' = isRawDoc ? 'raw' : isVideo ? 'video' : 'image';
 
   const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(creds.cloudName)}/${resourceType}/upload`;
   const folderPath = `ctgm/${params.folder}`;

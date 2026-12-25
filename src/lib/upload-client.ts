@@ -174,17 +174,26 @@ async function uploadFileInChunksToCloudinary(
 
 export async function uploadMediaDirectToCloudinary(
   rawFile: File,
-  bucket: 'logos' | 'event-posters' | 'media-gallery' | 'receipts' | 'avatars',
+  bucket: 'logos' | 'event-posters' | 'media-gallery' | 'receipts' | 'avatars' | 'documents' | 'daily-posts',
   onProgress?: (percent: number) => void
 ): Promise<UploadedMediaResult | { ok: false; error: string }> {
   const isVideo =
-    bucket === 'media-gallery' &&
+    (bucket === 'media-gallery' || bucket === 'daily-posts') &&
     (rawFile.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|3gp)$/i.test(rawFile.name));
+  const isDoc =
+    bucket === 'documents' &&
+    (/\.(pdf|docx?|xlsx?|pptx?|csv|txt)$/i.test(rawFile.name) ||
+      rawFile.type === 'application/pdf' ||
+      rawFile.type.includes('word') ||
+      rawFile.type.includes('excel') ||
+      rawFile.type.includes('spreadsheet') ||
+      rawFile.type.includes('powerpoint') ||
+      rawFile.type.includes('presentation'));
 
-  // Direct-to-Cloudinary upload for photos and videos (bypasses Vercel body limits cleanly!)
+  // Direct-to-Cloudinary upload for photos, videos, and documents (bypasses Vercel body limits cleanly!)
   if (bucket !== 'receipts') {
     try {
-      const preparedFile = isVideo ? rawFile : await optimizeImageFileForUpload(rawFile);
+      const preparedFile = isVideo || isDoc ? rawFile : await optimizeImageFileForUpload(rawFile);
       const signRes = await fetch('/api/admin/upload/sign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -280,7 +289,7 @@ export async function uploadMediaDirectToCloudinary(
 
 export async function uploadFileToMediaStorage(
   rawFile: File,
-  bucket: 'logos' | 'event-posters' | 'media-gallery' | 'receipts' | 'avatars'
+  bucket: 'logos' | 'event-posters' | 'media-gallery' | 'receipts' | 'avatars' | 'documents' | 'daily-posts'
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   const res = await uploadMediaDirectToCloudinary(rawFile, bucket);
   if (!res.ok) return res;

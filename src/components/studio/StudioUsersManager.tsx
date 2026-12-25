@@ -10,6 +10,7 @@ import {
   hasPermission,
 } from '@/lib/permissions';
 import type { AuditLogItem, RoleName, UserProfile } from '@/lib/types';
+import { DocumentAttachmentsPanel } from './DocumentAttachmentsPanel';
 
 interface RecentLoginRow {
   id: string;
@@ -816,6 +817,13 @@ export function StudioUsersManager({ onSaved }: { onSaved: (msg: string) => void
           ))}
         </div>
       </div>
+
+      <DocumentAttachmentsPanel
+        section="administration"
+        heading="Administration Audit Records & Management Documents"
+        subtitle="Upload confidential audit records, governance files, and administrative documents."
+        onSaved={onSaved}
+      />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { usePortal } from '@/components/PortalContext';
 import { getNairobiToday } from '@/lib/daily-cycle';
 import { canRectifyExisting, hasPermission } from '@/lib/permissions';
 import type { LeadershipMinuteItem } from '@/lib/types';
+import { DocumentAttachmentsPanel } from './DocumentAttachmentsPanel';
 
 export function StudioMinutes({ onSaved }: { onSaved: (msg: string) => void }) {
   const { user } = usePortal();
@@ -318,6 +319,15 @@ export function StudioMinutes({ onSaved }: { onSaved: (msg: string) => void }) {
             <div className="ctgm-muted py-6 text-center">No leadership minutes recorded yet.</div>
           )}
         </div>
+      </div>
+
+      <div className="lg:col-span-12">
+        <DocumentAttachmentsPanel
+          section="minutes"
+          heading="Meeting Minutes & Confidential Administrative Documents"
+          subtitle="Attach signed meeting minutes, resolutions, and supporting records."
+          onSaved={onSaved}
+        />
       </div>
     </div>
   );

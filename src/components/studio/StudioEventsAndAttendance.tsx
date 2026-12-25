@@ -8,6 +8,7 @@ import { getNairobiToday } from '@/lib/daily-cycle';
 import { exportAttendanceExcel, exportAttendancePdf } from '@/lib/reports';
 import { optimizeCloudinaryUrl } from '@/lib/cloudinary-url';
 import { uploadFileToMediaStorage } from '@/lib/upload-client';
+import { DocumentAttachmentsPanel } from './DocumentAttachmentsPanel';
 import type { AttendanceRecord, EventItem } from '@/lib/types';
 
 export function StudioEventsAttendanceScriptures({
@@ -382,6 +383,7 @@ export function StudioEventsAttendanceScriptures({
     };
 
     return (
+      <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form onSubmit={saveEvent} className="ctgm-surface border rounded p-6 space-y-3 text-xs">
           <div className="flex justify-between items-center">
@@ -556,6 +558,15 @@ export function StudioEventsAttendanceScriptures({
             ))}
           </div>
         </div>
+      </div>
+
+        <DocumentAttachmentsPanel
+          section="events"
+          recordId={editingEvId}
+          heading="Event Documents (Budgets, Programmes, Invitations & Reports)"
+          subtitle="Attach schedules, programmes, budgets, invitations, and post-event reports."
+          onSaved={onSaved}
+        />
       </div>
     );
   }
@@ -935,6 +946,13 @@ export function StudioEventsAttendanceScriptures({
           </table>
         </div>
       </div>
+
+      <DocumentAttachmentsPanel
+        section="attendance"
+        heading="Attendance Sheets & Supporting Records (Confidential)"
+        subtitle="Upload scanned attendance registers, Excel sheets, or follow-up documents."
+        onSaved={onSaved}
+      />
     </div>
   );
 }
